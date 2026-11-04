@@ -138,3 +138,78 @@ tests reach its RNG through `rand07 = { package = "rand" }`.
 | Depend on libsignal from git, ship via git only | no (crates.io) | none | AGPL conflict remains |
 | Vendored fork published as e.g. `libsignal-protocol-syft` | yes | low | third-party maintenance, same AGPL conflict, stale (rand 0.7, old dalek) |
 | Own implementation (this document) | yes | high | unaudited crypto, but oracle-tested |
+
+## Verification
+
+About 1.8k lines of production code in 11 modules plus the `interop` test module (1.3k lines of
+tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src/interop/`.
+
+- 32 interop tests (8 scenarios: handshake, prekey bursts, out-of-order prekey
+  messages, 60 round shuffled conversations with delayed messages, late
+  message across a ratchet step, replay, tamper, forged and bit-flipped bundle
+  signature), each run for the four initiator/responder pairings of
+  this crate and libsignal.
+- 10 wire-layout tests (key and identity pair encodings,
+  message version byte, MAC length, ratchet stepping, stored registration ids,
+  consumed one time pre key) and 3 skipped-key limit tests.
+- 12 migration scenarios: a conversation started with one implementation is
+  snapshotted (identity, prekeys, session records) and continued by the other,
+  for both roles and before the first message.
+- 12 hostile-input tests in `src/interop/hostile.rs`: forged ratchet key
+  and forged counter leave state untouched; a rejected 25000 forward jump
+  derives one set of message keys and an accepted 4000 jump derives only the
+  2000 retained ones (counted by a test-only work counter, not timing); a
+  PreKeyMessage with a bad MAC leaves no identity, session or pre key trace;
+  replay against an archived session; undecodable current and archived
+  session records; untrusted identity in a PreKeyMessage, a bundle and on
+  encrypt.
+- Session, prekey, signed prekey and identity records written by libsignal
+  v0.20 re-serialize byte for byte, and a frozen libsignal session decrypts.
+- XEdDSA signatures verify in both directions over 50 random keys and
+  messages; X25519 agreement and public key derivation match.
+- A deliberate mutation of one HKDF info string is caught by the interop
+  suite (24 failures), so the oracle tests are sensitive.
+
+## Differences from libsignal
+
+- The store is one synchronous `CryptoStore` trait taking one `&mut` store
+  instead of four async traits plus a `Direction` that nothing read. Its
+  provided `save_identity_if_trusted` and
+  `get_identity_key_pair_and_registration_id` can be overridden by a store
+  that wants to read its row once per message or session start.
+- Records and bundles are plain structs with public fields, and the bundle
+  carries no registration id: a session started from a bundle stores a remote
+  registration id of 0, as libsignal does when given 0, and
+  `interop/wire.rs` pins that.
+- DH outputs that are all zero are rejected (libsignal accepts them).
+- A pre key id of 0 cannot be told apart from "no pre key" in a persisted
+  pending session (same as libsignal).
+- A forward jump is authenticated before its skipped message keys are
+  derived, and only the 2000 that are kept get derived; libsignal derives and
+  stores every skipped key first. Stored order (newest first) and eviction
+  (oldest dropped) are unchanged. Like libsignal, every archived session (up
+  to 40) is still tried for each message, so a forged message can cost up to
+  41 x 25000 HMACs and two X25519 agreements per session: skipping archived
+  sessions on large jumps would reject valid late messages.
+- For a PreKeyMessage, the identity saved is the remote identity of the
+  session that decrypted it (the one the MAC covers), and only once it
+  decrypted; libsignal saves the identity field of the message before
+  decrypting. For a new session both are the same key.
+- An undecodable session record is replaced by a session from an incoming
+  PreKeyMessage or a new bundle instead of failing them forever, and
+  undecodable archived sessions are skipped; both are logged at warn.
+
+## Not done
+
+- No independent review or audit of the crypto code, no fuzzing, no
+  constant-time verification beyond using `subtle` for MAC and key comparisons.
+  Variable-time Edwards verification is on public data only.
+- `previous_counter` is written but not used to pre-skip keys; late messages
+  from an old chain rely on the five retained receiver chains, like libsignal.
+- Public keys of small order (including non-canonical encodings) are rejected
+  at parse time, and signatures require a canonical `s`; libsignal does neither.
+- Interop was tested against libsignal only, not against OMEMO 0.3 clients on a
+  live server. libsignal is wire compatible with them, so this is expected to
+  hold, but a manual check against at least one of them is still advisable.
+- A focused review of `curve.rs`, `cipher.rs` and `ratchet.rs` is the first
+  thing an external reviewer should look at.
