@@ -75,10 +75,14 @@ impl ServiceId {
         }
     }
 
+    /// Inverse of [`Self::binary`]: an ACI is only accepted bare, so each ID has one encoding.
     pub fn parse_binary(bytes: &[u8]) -> Option<Self> {
         match bytes.len() {
             UUID_LEN => Some(Self::Aci(Aci(bytes.try_into().ok()?))),
-            _ => Self::parse_fixed_width_binary(bytes),
+            _ => match Self::parse_fixed_width_binary(bytes)? {
+                Self::Aci(_) => None,
+                pni => Some(pni),
+            },
         }
     }
 
@@ -113,6 +117,14 @@ mod tests {
         assert_eq!(pni.binary()[0], 1);
         assert_eq!(&pni.binary()[1..], UUID);
         assert_eq!(ServiceId::parse_binary(&pni.binary()), Some(pni));
+    }
+
+    #[test]
+    fn standard_binary_has_one_encoding_per_aci() {
+        let aci = ServiceId::from(Aci::from_uuid_bytes(UUID));
+        let prefixed = aci.fixed_width_binary();
+        assert_eq!(ServiceId::parse_binary(&prefixed), None);
+        assert_eq!(ServiceId::parse_fixed_width_binary(&prefixed), Some(aci));
     }
 
     #[test]
