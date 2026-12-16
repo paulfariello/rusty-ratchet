@@ -8,6 +8,7 @@ use curve25519_dalek::scalar::Scalar;
 use zeroize::Zeroize;
 
 use super::error::{Error, Result};
+use super::group_send_endorsement::EndorsementRootKeyPair;
 use super::legacy_credentials::LegacyCredentialKeyPair;
 pub use super::legacy_credentials::LegacyCredentialPublicKey;
 use super::poksho;
@@ -207,6 +208,11 @@ impl ServerSecretParams {
         }
     }
 
+    /// The root key a test server derives its daily group send endorsement keys from.
+    pub fn endorsement_root_key_pair(&self) -> EndorsementRootKeyPair {
+        EndorsementRootKeyPair::from_key_pair(self.endorsement_key_pair.clone())
+    }
+
     /// A notary signature that [`ServerPublicParams::verify_signature`] accepts.
     pub fn sign(&self, randomness: [u8; RANDOMNESS_LEN], message: &[u8]) -> [u8; SIGNATURE_LEN] {
         let nonce = sho(
@@ -401,5 +407,42 @@ mod tests {
         let mut bad_point = bytes;
         bad_point[1..33].copy_from_slice(&[0xff; 32]);
         assert!(ServerPublicParams::deserialize(&bad_point).is_err());
+    }
+
+    #[test]
+    fn issues_group_send_endorsements_its_public_params_accept() {
+        use crate::zkgroup::{
+            GroupSecretParams, GroupSendDerivedKeyPair, GroupSendEndorsementsResponse, Timestamp,
+            SECONDS_PER_DAY,
+        };
+        use crate::{Aci, ServiceId};
+
+        let secret = ServerSecretParams::generate(test_array_32(0));
+        let now = Timestamp::from_epoch_seconds(1_681_344_000);
+        let expiration = now.checked_add_seconds(SECONDS_PER_DAY).unwrap();
+        let key = GroupSendDerivedKeyPair::for_expiration(
+            expiration,
+            &secret.endorsement_root_key_pair(),
+        );
+        let group = GroupSecretParams::generate([7; 32]);
+        let member: ServiceId = Aci::from_uuid_bytes([8; 16]).into();
+        let response = GroupSendEndorsementsResponse::issue(
+            &[group.encrypt_service_id(member)],
+            &key,
+            [9; 32],
+        )
+        .unwrap();
+        let endorsements = response
+            .receive_with_service_ids(
+                &[member],
+                now,
+                &group,
+                secret.public_params().endorsement_public_key(),
+            )
+            .unwrap();
+        endorsements[0]
+            .to_full_token(&group, expiration)
+            .verify(&[member], now, &key)
+            .unwrap();
     }
 }

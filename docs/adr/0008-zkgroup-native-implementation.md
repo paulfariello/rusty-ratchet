@@ -57,4 +57,4 @@ every type must reproduce that layout exactly.
 - A libsignal format change (a new version byte, a new credential kind) needs a matching change
   here; bumping the oracle tag surfaces it.
 - A test double of the Signal server needs `ServerSecretParams` to issue auth credentials
-  and endorsements; ADR 0010 adds it, endorsements remain a follow-up.
+  and endorsements; ADR 0010 adds it (`endorsement_root_key_pair()` feeds ADR 0009).

@@ -24,7 +24,7 @@ who they are.
 | `legacy_credentials` | Pre-zkcredential system params and credential key pairs (one `I` per key) | `zkgroup::crypto::credentials` |
 | `auth_credential` | Group auth credential with PNI (zkcredential form, version 3): issue, receive (with or without a PNI), present, verify | `zkgroup::api::auth` |
 | `profile_key_credential` | Expiring profile key credential (legacy construction): request context, blind issuance, receive, presentation format 4, verify | `zkgroup::api::profiles`, `zkgroup::crypto::{profile_key_credential_request, proofs}` |
-| `server_params` | `ServerPublicParams` (production and staging embedded), `ServerSecretParams` (generation, notary signatures) | `zkgroup::api::server_params` |
+| `server_params` | `ServerPublicParams` (production and staging embedded), `ServerSecretParams` (generation, notary signatures, endorsement root key) | `zkgroup::api::server_params` |
 | `group_send_endorsement` | Group send endorsements and the `Group-Send-Token` (ADR 0009) | `zkgroup::api::groups::group_send_endorsement` |
 
 ## Adding a credential kind

@@ -139,9 +139,13 @@ fn wrap(endorsement: Endorsement) -> GroupSendEndorsement {
 
 impl EndorsementRootKeyPair {
     pub fn generate(randomness: [u8; RANDOMNESS_LEN]) -> Self {
+        Self::from_key_pair(RootKeyPair::generate(randomness))
+    }
+
+    pub(crate) fn from_key_pair(key_pair: RootKeyPair) -> Self {
         Self {
             reserved: Reserved::default(),
-            key_pair: RootKeyPair::generate(randomness),
+            key_pair,
         }
     }
 
