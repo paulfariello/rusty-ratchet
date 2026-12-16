@@ -5,10 +5,18 @@ repos:
     -   id: fmt
     -   id: cargo-check
         entry: env RUSTFLAGS="-D warnings" cargo check
+        args: ['--all-targets']
+    -   id: cargo-check
+        name: cargo check (all features)
+        entry: env RUSTFLAGS="-D warnings" cargo check
         args: ['--all-targets', '--all-features']
     -   id: clippy
         args: ['--all-targets', '--all-features', '--', '-D', 'warnings']
     -   id: cargo-check
         name: cargo test
+        entry: cargo test
+        args: []
+    -   id: cargo-check
+        name: cargo test (all features)
         entry: cargo test
         args: ['--all-features']
