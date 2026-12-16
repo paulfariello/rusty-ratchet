@@ -11,7 +11,7 @@ readme = "README.md"
 
 [features]
 default = []
-zkgroup = ["curve25519-dalek/lizard"]
+zkgroup = ["dep:aes-gcm-siv", "curve25519-dalek/lizard"]
 sealed-sender = ["dep:aes-gcm-siv", "dep:ctr"]
 sender-keys = []
 
@@ -29,7 +29,7 @@ log = "^0.4"
 prost = { version = "0.14", default-features = false, features = ["derive"] }
 rand = "0.10"
 sha2 = "0.11"
-subtle = "2.6"
+subtle = { version = "2.6", features = ["const-generics"] }
 zeroize = "1.9"
 
 [dev-dependencies]

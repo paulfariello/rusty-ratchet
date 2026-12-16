@@ -206,3 +206,151 @@ fn signatures_cross_verify_with_poksho() {
         ::poksho::verify_signature(&ours, public, &message).unwrap();
     }
 }
+
+fn random_service_id() -> (crate::ServiceId, libsignal_core::ServiceId) {
+    let uuid: [u8; 16] = rng().random();
+    if rng().random_bool(0.5) {
+        (
+            crate::Aci::from_uuid_bytes(uuid).into(),
+            libsignal_core::Aci::from_uuid_bytes(uuid).into(),
+        )
+    } else {
+        (
+            crate::Pni::from_uuid_bytes(uuid).into(),
+            libsignal_core::Pni::from_uuid_bytes(uuid).into(),
+        )
+    }
+}
+
+fn random_groups() -> (
+    super::GroupSecretParams,
+    ::zkgroup::groups::GroupSecretParams,
+) {
+    let master_key: [u8; 32] = rng().random();
+    (
+        super::GroupSecretParams::derive_from_master_key(super::GroupMasterKey::new(master_key)),
+        ::zkgroup::groups::GroupSecretParams::derive_from_master_key(
+            ::zkgroup::groups::GroupMasterKey::new(master_key),
+        ),
+    )
+}
+
+#[test]
+fn group_params_match_zkgroup() {
+    for _ in 0..ROUNDS {
+        let (ours, theirs) = random_groups();
+        assert_eq!(ours.serialize(), ::zkgroup::serialize(&theirs));
+        assert_eq!(
+            ours.public_params().serialize(),
+            ::zkgroup::serialize(&theirs.get_public_params())
+        );
+        let parsed = super::GroupSecretParams::deserialize(&::zkgroup::serialize(&theirs)).unwrap();
+        assert_eq!(parsed.serialize(), ours.serialize());
+    }
+}
+
+#[test]
+fn service_id_ciphertexts_match_zkgroup() {
+    for _ in 0..ROUNDS {
+        let (ours, theirs) = random_groups();
+        let (our_id, their_id) = random_service_id();
+        let our_ciphertext = ours.encrypt_service_id(our_id);
+        let their_ciphertext = theirs.encrypt_service_id(their_id);
+        assert_eq!(
+            our_ciphertext.serialize(),
+            ::zkgroup::serialize(&their_ciphertext)
+        );
+        let decrypted = theirs
+            .decrypt_service_id(::zkgroup::deserialize(&our_ciphertext.serialize()).unwrap())
+            .unwrap();
+        assert_eq!(decrypted, their_id);
+        let parsed =
+            super::UuidCiphertext::deserialize(&::zkgroup::serialize(&their_ciphertext)).unwrap();
+        assert_eq!(ours.decrypt_service_id(parsed), Ok(our_id));
+    }
+}
+
+#[test]
+fn profile_key_values_match_zkgroup() {
+    for _ in 0..ROUNDS {
+        let (ours, theirs) = random_groups();
+        let key: [u8; 32] = rng().random();
+        let uuid: [u8; 16] = rng().random();
+        let our_owner = crate::Aci::from_uuid_bytes(uuid);
+        let their_owner = libsignal_core::Aci::from_uuid_bytes(uuid);
+        let our_key = super::ProfileKey::create(key);
+        let their_key = ::zkgroup::profiles::ProfileKey::create(key);
+
+        let our_ciphertext = ours.encrypt_profile_key(our_key, our_owner);
+        let their_ciphertext = theirs.encrypt_profile_key(their_key, their_owner);
+        assert_eq!(
+            our_ciphertext.serialize(),
+            ::zkgroup::serialize(&their_ciphertext)
+        );
+        let parsed =
+            super::ProfileKeyCiphertext::deserialize(&::zkgroup::serialize(&their_ciphertext))
+                .unwrap();
+        assert_eq!(ours.decrypt_profile_key(parsed, our_owner), Ok(our_key));
+
+        assert_eq!(
+            our_key.commitment(our_owner).serialize(),
+            ::zkgroup::serialize(&their_key.get_commitment(their_owner))
+        );
+        assert_eq!(
+            our_key.version(our_owner).hex().as_bytes(),
+            ::zkgroup::serialize(&their_key.get_profile_key_version(their_owner))
+        );
+        assert_eq!(our_key.derive_access_key(), their_key.derive_access_key());
+        let randomness: [u8; 32] = rng().random();
+        assert_eq!(
+            super::ProfileKey::generate(randomness).bytes,
+            ::zkgroup::profiles::ProfileKey::generate(randomness).get_bytes()
+        );
+    }
+}
+
+#[test]
+fn blobs_match_zkgroup() {
+    for _ in 0..ROUNDS {
+        let (ours, theirs) = random_groups();
+        let plaintext = random_bytes(rng().random_range(0..300));
+        let padding = rng().random_range(0..64);
+        let randomness: [u8; 32] = rng().random();
+        let blob = ours.encrypt_blob_with_padding(randomness, &plaintext, padding);
+        assert_eq!(
+            blob,
+            theirs.encrypt_blob_with_padding(randomness, &plaintext, padding)
+        );
+        assert_eq!(theirs.decrypt_blob_with_padding(&blob).unwrap(), plaintext);
+        let raw = theirs.encrypt_blob(randomness, &plaintext);
+        assert_eq!(ours.decrypt_blob(&raw), Ok(plaintext));
+    }
+}
+
+#[test]
+fn credential_public_keys_match_zkcredential() {
+    use super::zkcredential::credentials::{CredentialKeyPair, LegacyMode, StandardMode};
+    for _ in 0..ROUNDS {
+        let randomness: [u8; 32] = rng().random();
+        let legacy = CredentialKeyPair::<LegacyMode>::generate(randomness);
+        let their_legacy = ::zkcredential::credentials::CredentialKeyPair::<
+            ::zkcredential::credentials::LegacyMode,
+        >::generate(randomness);
+        assert_eq!(
+            super::wire::serialize(legacy.public_key()),
+            ::zkgroup::serialize(their_legacy.public_key())
+        );
+        assert_eq!(
+            super::wire::serialize(&legacy),
+            ::zkgroup::serialize(&their_legacy)
+        );
+        let standard = CredentialKeyPair::<StandardMode>::generate(randomness);
+        let their_standard = ::zkcredential::credentials::CredentialKeyPair::<
+            ::zkcredential::credentials::StandardMode,
+        >::generate(randomness);
+        assert_eq!(
+            super::wire::serialize(standard.public_key()),
+            ::zkgroup::serialize(their_standard.public_key())
+        );
+    }
+}
