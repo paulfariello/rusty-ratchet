@@ -14,6 +14,9 @@ const POLYS: usize = CHUNK_SIZE / 2;
 /// The longest value SPQR v1 encodes is the 1152 byte ML-KEM-768 encapsulation key.
 const MAX_POINTS: usize = 576;
 const MAX_INTERPOLATED_COEFFICIENTS: usize = 37;
+/// Points per polynomial of the values SPQR v1 sends; `spqr` refuses a stored encoder
+/// holding any other count, so a state we accept must not hold one either.
+const STORED_POINT_COUNTS: [usize; 7] = [0, 1, 3, 5, 30, 34, 36];
 /// A decoder keeps at most the data points plus as many again while short of
 /// them; anything longer in a stored state is corrupt.
 const MAX_HELD_POINTS: usize = 2 * MAX_POINTS.div_ceil(POLYS);
@@ -165,10 +168,10 @@ impl Encoder {
         };
         let state = match (stored.pts.len(), stored.polys.len()) {
             (POLYS, 0)
-                if stored
-                    .pts
-                    .iter()
-                    .all(|p| well_formed(p, MAX_INTERPOLATED_COEFFICIENTS - 1)) =>
+                if stored.pts.iter().all(|p| {
+                    well_formed(p, MAX_INTERPOLATED_COEFFICIENTS - 1)
+                        && STORED_POINT_COUNTS.contains(&(p.len() / 2))
+                }) =>
             {
                 EncoderState::Points(std::array::from_fn(|i| decode_values(&stored.pts[i])))
             }
@@ -371,5 +374,26 @@ mod tests {
         assert!(Encoder::new(&[0u8; 3]).is_err());
         assert!(Encoder::new(&vec![0u8; 1154]).is_err());
         assert!(Decoder::new(1153).is_err());
+    }
+
+    #[test]
+    fn stored_points_come_from_a_message_size_signal_uses() {
+        for len in [32, 96, 160, 960, 1088, 1152] {
+            let encoder = Encoder::new(&random_message(len)).unwrap();
+            assert!(
+                Encoder::from_proto(&encoder.to_proto()).is_ok(),
+                "len {len}"
+            );
+        }
+        for len in [64, 128, 1120] {
+            let encoder = Encoder::new(&random_message(len)).unwrap();
+            assert!(
+                Encoder::from_proto(&encoder.to_proto()).is_err(),
+                "len {len}"
+            );
+        }
+        let mut stored = Encoder::new(&random_message(160)).unwrap().to_proto();
+        stored.pts[15].truncate(8);
+        assert!(Encoder::from_proto(&stored).is_err());
     }
 }
