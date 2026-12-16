@@ -8,6 +8,7 @@ pub mod legacy_credentials;
 pub mod poksho;
 pub mod profile_key;
 pub mod profile_key_commitment;
+pub mod profile_key_credential;
 pub mod profile_key_encryption;
 pub mod server_params;
 pub mod sho;
@@ -29,6 +30,11 @@ pub use group_send_endorsement::{
     GroupSendEndorsementsResponse, GroupSendFullToken, GroupSendToken,
 };
 pub use profile_key::{ProfileKey, ProfileKeyCommitment, ProfileKeyVersion};
+pub use profile_key_credential::{
+    ExpiringProfileKeyCredential, ExpiringProfileKeyCredentialPresentation,
+    ExpiringProfileKeyCredentialResponse, ProfileKeyCredentialRequest,
+    ProfileKeyCredentialRequestContext,
+};
 pub use server_params::{ServerPublicParams, ServerSecretParams};
 pub use timestamp::{Timestamp, SECONDS_PER_DAY};
 

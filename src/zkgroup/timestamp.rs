@@ -1,6 +1,8 @@
 //! zkgroup times: whole seconds since the Unix epoch, serialized as a little-endian `u64`.
 
-use super::sho::ShoApi;
+use curve25519_dalek::scalar::Scalar;
+
+use super::sho::{sho, ShoApi, ShoExt};
 use super::wire::{Reader, Wire};
 use super::zkcredential::attributes::ClearAttribute;
 
@@ -29,6 +31,15 @@ impl Timestamp {
 
     pub fn checked_sub_seconds(self, seconds: u64) -> Option<Self> {
         self.0.checked_sub(seconds).map(Self)
+    }
+
+    /// The scalar that encodes this time as a legacy credential attribute.
+    pub(crate) fn to_scalar(self) -> Scalar {
+        sho(
+            b"Signal_ZKGroup_20220524_Timestamp_Calc_m",
+            &self.0.to_be_bytes(),
+        )
+        .get_scalar()
     }
 
     pub(crate) fn to_be_bytes(self) -> [u8; 8] {

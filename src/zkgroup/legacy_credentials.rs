@@ -84,6 +84,17 @@ pub struct LegacyCredentialPublicKey {
 
 wire_struct!(LegacyCredentialPublicKey { C_W, I });
 
+/// A MAC over a credential's attributes.
+#[allow(non_snake_case)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegacyCredential {
+    pub t: Scalar,
+    pub U: RistrettoPoint,
+    pub V: RistrettoPoint,
+}
+
+wire_struct!(LegacyCredential { t, U, V });
+
 /// `N` coefficients are stored; only the first `attrs` given at generation enter `I`, which
 /// lets the retired kinds keep their historical sizes.
 #[allow(non_snake_case)]
@@ -141,6 +152,19 @@ impl<const N: usize> LegacyCredentialKeyPair<N> {
 
     pub fn public_key(&self) -> LegacyCredentialPublicKey {
         self.public
+    }
+
+    /// The unblinded MAC `W + (x0 + x1*t)*U + Σ y_i*M_i`, with `t` and `U` drawn from `sho`.
+    #[allow(non_snake_case)]
+    pub(crate) fn mac(&self, points: &[RistrettoPoint], sho: &mut dyn ShoApi) -> LegacyCredential {
+        let t = sho.get_scalar();
+        let U = sho.get_point();
+        let V = self
+            .y
+            .iter()
+            .zip(points)
+            .fold(self.W + (self.x0 + self.x1 * t) * U, |v, (y, m)| v + y * m);
+        LegacyCredential { t, U, V }
     }
 }
 

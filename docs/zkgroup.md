@@ -23,6 +23,7 @@ who they are.
 | `group_params` | Master key → secret/public params, `UuidCiphertext`, `ProfileKeyCiphertext`, blob encryption | `zkgroup::api::groups` |
 | `legacy_credentials` | Pre-zkcredential system params and credential key pairs (one `I` per key) | `zkgroup::crypto::credentials` |
 | `auth_credential` | Group auth credential with PNI (zkcredential form, version 3): issue, receive (with or without a PNI), present, verify | `zkgroup::api::auth` |
+| `profile_key_credential` | Expiring profile key credential (legacy construction): request context, blind issuance, receive, presentation format 4, verify | `zkgroup::api::profiles`, `zkgroup::crypto::{profile_key_credential_request, proofs}` |
 | `server_params` | `ServerPublicParams` (production and staging embedded), `ServerSecretParams` (generation, notary signatures) | `zkgroup::api::server_params` |
 | `group_send_endorsement` | Group send endorsements and the `Group-Send-Token` (ADR 0009) | `zkgroup::api::groups::group_send_endorsement` |
 
@@ -33,11 +34,6 @@ statement equations byte-identical to libsignal: those are the protocol. Everyth
 helpers, control flow) is ours; read libsignal's source to learn the protocol, never transliterate
 it. Builder misuse (unsupported attribute counts, one key ID bound to two keys) returns
 `Error::Usage` instead of panicking.
-
-- **Expiring profile key credential** (needed to accept invitations and join by link): the
-  pre-zkcredential construction (`zkgroup::crypto::{credentials, proofs,
-  profile_key_credential_request}`), keyed by
-  `ServerPublicParams::expiring_profile_key_credentials_public_key()`.
 
 ## Group send endorsements
 
@@ -63,7 +59,9 @@ test servers.
 
 - Unit tests re-express libsignal's published vectors (poksho SHO and proof vectors, system
   parameter bytes, UID and profile key ciphertexts, profile key versions, access keys, the group
-  identifier, blob ciphertexts, the server signature) and parse Signal's real params.
+  identifier, blob ciphertexts, the server params and signature, the auth credential and expiring
+  profile key credential presentations of libsignal's integration tests) and parse Signal's real
+  params.
 - Endorsements are compared with libsignal for root and derived keys, issued responses, received
   endorsements, tokens of single, combined and reduced endorsements, default expirations and the
   expiration bounds, plus cross-verification both ways.
@@ -72,6 +70,9 @@ test servers.
   Credential flows cover fixed and random shapes: one to three encrypted attributes in the real
   UID and profile key domains and a test domain, verified and unverified keys, revealed
   attributes, empty and non-empty messages, both compatibility modes.
+  Server secret params, auth credentials (with and without a PNI) and expiring profile key
+  credentials are compared at every step: identical request, response, credential and
+  presentation bytes, and each side's server verifies the other side's presentation.
 
 ```sh
 cargo test --features zkgroup

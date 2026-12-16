@@ -501,6 +501,125 @@ fn auth_credentials_match_zkgroup() {
     }
 }
 
+#[test]
+fn expiring_profile_key_credentials_match_zkgroup() {
+    use ::zkgroup::profiles::{AnyProfileKeyCredentialPresentation, ProfileKeyCredentialRequest};
+    const DAY: u64 = 86_400;
+    for _ in 0..8 {
+        let server_randomness: [u8; 32] = rng().random();
+        let ours = super::ServerSecretParams::generate(server_randomness);
+        let theirs = ::zkgroup::ServerSecretParams::generate(server_randomness);
+        let (our_public, their_public) = (ours.public_params(), theirs.get_public_params());
+        let (our_groups, their_groups) = random_groups();
+        let uuid: [u8; 16] = rng().random();
+        let (aci, their_aci) = (
+            crate::Aci::from_uuid_bytes(uuid),
+            libsignal_core::Aci::from_uuid_bytes(uuid),
+        );
+        let key: [u8; 32] = rng().random();
+        let (profile_key, their_profile_key) = (
+            super::ProfileKey::create(key),
+            ::zkgroup::profiles::ProfileKey::create(key),
+        );
+
+        let context_randomness: [u8; 32] = rng().random();
+        let context = our_public.create_profile_key_credential_request_context(
+            context_randomness,
+            aci,
+            &profile_key,
+        );
+        let their_context = their_public.create_profile_key_credential_request_context(
+            context_randomness,
+            their_aci,
+            their_profile_key,
+        );
+        assert_eq!(context.serialize(), ::zkgroup::serialize(&their_context));
+        let their_request: ProfileKeyCredentialRequest =
+            ::zkgroup::deserialize(&context.request().serialize()).unwrap();
+
+        let days = rng().random_range(10_000..30_000);
+        let expiration = super::Timestamp::from_epoch_seconds(days * DAY);
+        let their_expiration = ::zkgroup::Timestamp::from_epoch_seconds(days * DAY);
+        let now_seconds = days * DAY - rng().random_range(DAY..8 * DAY);
+        let issue_randomness: [u8; 32] = rng().random();
+        let response = ours
+            .issue_expiring_profile_key_credential(
+                issue_randomness,
+                &context.request(),
+                aci,
+                &profile_key.commitment(aci),
+                expiration,
+            )
+            .unwrap();
+        let their_response = theirs
+            .issue_expiring_profile_key_credential(
+                issue_randomness,
+                &their_request,
+                their_aci,
+                their_profile_key.get_commitment(their_aci),
+                their_expiration,
+            )
+            .unwrap();
+        assert_eq!(response.serialize(), ::zkgroup::serialize(&their_response));
+
+        let credential = our_public
+            .receive_expiring_profile_key_credential(
+                &context,
+                &response,
+                super::Timestamp::from_epoch_seconds(now_seconds),
+            )
+            .unwrap();
+        let their_credential = their_public
+            .receive_expiring_profile_key_credential(
+                &their_context,
+                &their_response,
+                ::zkgroup::Timestamp::from_epoch_seconds(now_seconds),
+            )
+            .unwrap();
+        assert_eq!(
+            credential.serialize(),
+            ::zkgroup::serialize(&their_credential)
+        );
+
+        let present_randomness: [u8; 32] = rng().random();
+        let presentation = our_public.create_expiring_profile_key_credential_presentation(
+            present_randomness,
+            &our_groups,
+            &credential,
+        );
+        let their_presentation = their_public.create_expiring_profile_key_credential_presentation(
+            present_randomness,
+            their_groups,
+            their_credential,
+        );
+        assert_eq!(
+            presentation.serialize(),
+            ::zkgroup::serialize(&their_presentation)
+        );
+
+        let parsed = AnyProfileKeyCredentialPresentation::new(&presentation.serialize()).unwrap();
+        theirs
+            .verify_profile_key_credential_presentation(
+                their_groups.get_public_params(),
+                &parsed,
+                ::zkgroup::Timestamp::from_epoch_seconds(now_seconds),
+            )
+            .unwrap();
+        let back = super::ExpiringProfileKeyCredentialPresentation::deserialize(
+            &::zkgroup::serialize(&their_presentation),
+        )
+        .unwrap();
+        assert_eq!(
+            ours.verify_expiring_profile_key_credential_presentation(
+                &our_groups.public_params(),
+                &back,
+                super::Timestamp::from_epoch_seconds(now_seconds),
+            ),
+            Ok(())
+        );
+    }
+}
+
 mod credential_flows {
     use curve25519_dalek::ristretto::RistrettoPoint;
     use rand::{rng, RngExt};
