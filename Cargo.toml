@@ -33,3 +33,5 @@ zeroize = "1.9"
 futures = "^0.3"
 rand07 = { package = "rand", version = "0.7.3" }
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.20.0" }
+# A recent release, for primitives added after v0.20 or whose wire format changed since.
+libsignal-protocol-recent = { package = "libsignal-protocol", git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
