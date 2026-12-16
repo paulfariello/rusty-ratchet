@@ -1,3 +1,5 @@
+//! Signal protocol cryptography: identity keys, X3DH, Double Ratchet and Signal v3 messages.
+
 mod address;
 mod cipher;
 mod curve;
