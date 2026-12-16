@@ -17,6 +17,7 @@ mod ratchet;
 pub mod sealed_sender;
 #[cfg(feature = "sender-keys")]
 mod sender_keys;
+mod service_id;
 mod session;
 mod state;
 mod store;
@@ -37,6 +38,7 @@ pub use fingerprint::{
 pub use identity::{IdentityKey, IdentityKeyPair};
 pub use message::CiphertextMessage;
 pub use policy::ProtocolPolicy;
+pub use service_id::{Aci, Pni, ServiceId};
 pub use session::{process_pq_prekey_bundle, process_prekey_bundle};
 pub use state::{
     KyberPreKeyKind, KyberPreKeyRecord, PqPreKeyBundle, PreKeyBundle, PreKeyRecord, SessionRecord,
