@@ -10,6 +10,7 @@ use super::curve::{KeyPair, PrivateKey, PublicKey};
 use super::error::{Error, Result};
 use super::identity::{IdentityKey, IdentityKeyPair};
 use super::kem;
+use super::message::KYBER_VERSION;
 use super::proto;
 use super::ratchet::{ChainKey, MessageKeys, RootKey};
 
@@ -40,12 +41,37 @@ fn stored_chain_key(chain_key: &ChainKey) -> proto::ChainKey {
     }
 }
 
-fn message_keys_of(stored: &proto::MessageKey) -> Result<MessageKeys> {
-    Ok(MessageKeys {
+/// A message's keys: complete in v3 sessions, a seed waiting for the message's
+/// SPQR key in v4 sessions.
+pub enum PendingKeys {
+    Keys(MessageKeys),
+    Seed(Zeroizing<[u8; 32]>),
+}
+
+impl PendingKeys {
+    pub fn complete(self, spqr_key: Option<&[u8]>) -> Result<MessageKeys> {
+        match (self, spqr_key) {
+            (Self::Keys(keys), None) => Ok(keys),
+            (Self::Keys(_), Some(_)) => Err(Error::InvalidMessage(
+                "SPQR key for a message skipped before SPQR",
+            )),
+            (Self::Seed(seed), spqr_key) => Ok(MessageKeys::derive(&seed, spqr_key)),
+        }
+    }
+}
+
+fn pending_keys_of(stored: &proto::MessageKey) -> Result<PendingKeys> {
+    if !stored.seed.is_empty() {
+        return Ok(PendingKeys::Seed(Zeroizing::new(array(
+            &stored.seed,
+            "bad message key seed length",
+        )?)));
+    }
+    Ok(PendingKeys::Keys(MessageKeys {
         cipher_key: Zeroizing::new(array(&stored.cipher_key, "bad cipher key length")?),
         mac_key: Zeroizing::new(array(&stored.mac_key, "bad mac key length")?),
         iv: Zeroizing::new(array(&stored.iv, "bad iv length")?),
-    })
+    }))
 }
 
 pub struct UnacknowledgedPreKeyMessageItems {
@@ -225,10 +251,10 @@ impl SessionState {
         &self,
         sender: &PublicKey,
         counter: u32,
-    ) -> Result<Option<MessageKeys>> {
+    ) -> Result<Option<PendingKeys>> {
         self.stored_message_key_position(sender, counter)
             .map(|(chain, position)| {
-                message_keys_of(&self.session.receiver_chains[chain].message_keys[position])
+                pending_keys_of(&self.session.receiver_chains[chain].message_keys[position])
             })
             .transpose()
     }
@@ -252,15 +278,25 @@ impl SessionState {
         let index = self
             .receiver_chain_index(sender)
             .ok_or(Error::InvalidState("missing receiver chain"))?;
+        let seeds_only = self.uses_spqr_derivation();
         let mut keys = Vec::with_capacity(MAX_MESSAGE_KEYS);
         let mut chain = from;
         while chain.index < until {
-            let derived = chain.message_keys();
-            keys.push(proto::MessageKey {
-                index: chain.index,
-                cipher_key: derived.cipher_key.to_vec(),
-                mac_key: derived.mac_key.to_vec(),
-                iv: derived.iv.to_vec(),
+            keys.push(if seeds_only {
+                proto::MessageKey {
+                    index: chain.index,
+                    seed: chain.message_key_seed().to_vec(),
+                    ..Default::default()
+                }
+            } else {
+                let derived = chain.message_keys();
+                proto::MessageKey {
+                    index: chain.index,
+                    cipher_key: derived.cipher_key.to_vec(),
+                    mac_key: derived.mac_key.to_vec(),
+                    iv: derived.iv.to_vec(),
+                    seed: Vec::new(),
+                }
             });
             chain = chain.next_chain_key()?;
         }
@@ -271,6 +307,20 @@ impl SessionState {
         keys.truncate(MAX_MESSAGE_KEYS);
         *stored = keys;
         Ok(())
+    }
+
+    /// v4 sessions derive message keys with the SPQR key, even once SPQR was
+    /// negotiated away (it is then absent); v3 sessions never touch SPQR.
+    pub fn uses_spqr_derivation(&self) -> bool {
+        self.session_version() >= u32::from(KYBER_VERSION)
+    }
+
+    pub fn pq_ratchet_state(&self) -> &[u8] {
+        &self.session.pq_ratchet_state
+    }
+
+    pub fn set_pq_ratchet_state(&mut self, state: Vec<u8>) {
+        self.session.pq_ratchet_state = state;
     }
 
     pub fn set_unacknowledged_pre_key_message(

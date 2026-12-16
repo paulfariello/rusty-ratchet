@@ -178,6 +178,7 @@ fn encrypting_refuses_a_session_of_the_other_version() {
         &native_addr(&other.address()),
         &mut omemo.store,
         POLICY,
+        &mut rand::rng(),
     );
     assert!(refused.unwrap_err().to_string().contains("policy"));
 }
@@ -277,4 +278,46 @@ fn oracle_messages_binding_addresses_still_decrypt() {
     let body = inner.message().serialized();
     let fields = WithAddresses::decode(&body[1..body.len() - 8]).unwrap();
     assert_eq!(fields.addresses.map(|a| a.len()), Some(36));
+}
+
+/// SPQR runs before the MAC check, on bytes the sender alone vouches for: a
+/// corrupted SPQR message must be refused without moving either ratchet.
+#[test]
+fn corrupted_spqr_messages_leave_the_session_intact() {
+    let (mut alice, mut bob) = pq_connected::<PqNative, PqNative>(Some(1), 1);
+    for i in 0..40u8 {
+        let msg = alice.encrypt(&bob.address(), &[i]);
+        assert_eq!(bob.decrypt(&alice.address(), &msg).unwrap(), [i]);
+        let reply = bob.encrypt(&alice.address(), &[i]);
+        assert_eq!(alice.decrypt(&bob.address(), &reply).unwrap(), [i]);
+    }
+    let genuine = alice.encrypt(&bob.address(), b"genuine");
+    let (body, mac) = genuine.bytes.split_at(genuine.bytes.len() - 8);
+    let structure = proto::RatchetMessageStructure::decode(&body[1..]).unwrap();
+    let pq_ratchet = structure.pq_ratchet.clone().unwrap();
+    let mut rng = rand::rng();
+    let record = bob.store.sessions.clone();
+    for _ in 0..64 {
+        let mut corrupted = pq_ratchet.clone();
+        let at = rng.random_range(0..corrupted.len());
+        corrupted[at] ^= 1 << rng.random_range(0..8);
+        let mut bytes = vec![body[0]];
+        proto::RatchetMessageStructure {
+            pq_ratchet: Some(corrupted),
+            ..structure.clone()
+        }
+        .encode(&mut bytes)
+        .unwrap();
+        bytes.extend_from_slice(mac);
+        let attack = Msg {
+            prekey: false,
+            bytes,
+        };
+        assert!(bob.decrypt(&alice.address(), &attack).is_err());
+        assert!(
+            bob.store.sessions == record,
+            "refused message changed the session"
+        );
+    }
+    assert_eq!(bob.decrypt(&alice.address(), &genuine).unwrap(), b"genuine");
 }

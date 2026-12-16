@@ -47,6 +47,7 @@ pub struct RatchetMessage {
     sender_ratchet_key: PublicKey,
     counter: u32,
     body: Box<[u8]>,
+    pq_ratchet: Box<[u8]>,
     serialized: Box<[u8]>,
 }
 
@@ -61,12 +62,14 @@ impl RatchetMessage {
         body: &[u8],
         sender_identity_key: &IdentityKey,
         receiver_identity_key: &IdentityKey,
+        pq_ratchet: &[u8],
     ) -> Self {
         let structure = proto::RatchetMessageStructure {
             ratchet_key: Some(sender_ratchet_key.serialize().to_vec()),
             counter: Some(counter),
             previous_counter: Some(previous_counter),
             ciphertext: Some(body.to_vec()),
+            pq_ratchet: (!pq_ratchet.is_empty()).then(|| pq_ratchet.to_vec()),
         };
         let mut serialized = Vec::with_capacity(1 + structure.encoded_len() + MAC_LEN);
         serialized.push(version_byte(message_version));
@@ -85,6 +88,7 @@ impl RatchetMessage {
             sender_ratchet_key,
             counter,
             body: body.into(),
+            pq_ratchet: pq_ratchet.into(),
             serialized: serialized.into_boxed_slice(),
         }
     }
@@ -102,6 +106,11 @@ impl RatchetMessage {
     }
     pub fn body(&self) -> &[u8] {
         &self.body
+    }
+
+    /// Empty when the sender has no SPQR state.
+    pub fn pq_ratchet(&self) -> &[u8] {
+        &self.pq_ratchet
     }
 
     pub fn serialized(&self) -> &[u8] {
@@ -145,6 +154,7 @@ impl TryFrom<&[u8]> for RatchetMessage {
                 .ciphertext
                 .ok_or(Error::InvalidMessage("missing ciphertext"))?
                 .into(),
+            pq_ratchet: structure.pq_ratchet.unwrap_or_default().into(),
             serialized: bytes.into(),
         })
     }

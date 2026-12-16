@@ -1,5 +1,5 @@
 //! Field numbers and declaration order mirror the libsignal schemas (v0.20 for
-//! v3, v0.91 for the PQXDH additions) so that stored records and wire messages
+//! v3, v0.91 for the PQXDH additions, v0.109 for SPQR) so that stored records and wire messages
 //! stay byte compatible.
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -28,6 +28,8 @@ pub struct SessionStructure {
     pub alice_base_key: Vec<u8>,
     #[prost(message, optional, tag = "14")]
     pub pending_kyber_pre_key: Option<PendingKyberPreKey>,
+    #[prost(bytes = "vec", tag = "15")]
+    pub pq_ratchet_state: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -68,6 +70,9 @@ pub struct MessageKey {
     pub mac_key: Vec<u8>,
     #[prost(bytes = "vec", tag = "4")]
     pub iv: Vec<u8>,
+    /// Set instead of the keys in v4 sessions, whose keys also need the SPQR key.
+    #[prost(bytes = "vec", tag = "5")]
+    pub seed: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -130,6 +135,8 @@ pub struct RatchetMessageStructure {
     pub previous_counter: Option<u32>,
     #[prost(bytes = "vec", optional, tag = "4")]
     pub ciphertext: Option<Vec<u8>>,
+    #[prost(bytes = "vec", optional, tag = "5")]
+    pub pq_ratchet: Option<Vec<u8>>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

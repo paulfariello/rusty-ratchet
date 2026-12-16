@@ -6,7 +6,7 @@ use super::error::{Error, Result};
 pub enum ProtocolPolicy {
     /// X3DH and Signal v3 messages only, as OMEMO 0.3 peers speak.
     V3Only,
-    /// PQXDH and Signal v4 messages only, as the Signal service requires.
+    /// PQXDH with SPQR and Signal v4 messages only, as the Signal service requires.
     PqRequired,
 }
 

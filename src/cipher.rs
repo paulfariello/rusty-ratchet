@@ -13,9 +13,10 @@ use super::message::{
     PRE_KYBER_VERSION,
 };
 use super::policy::ProtocolPolicy;
-use super::ratchet::{ChainKey, RootKey};
+use super::ratchet::{ChainKey, MessageKeys, RootKey};
 use super::session::{process_prekey, ConsumedPreKeys};
-use super::state::{SessionRecord, SessionState, MAX_FORWARD_JUMPS, MAX_MESSAGE_KEYS};
+use super::spqr;
+use super::state::{PendingKeys, SessionRecord, SessionState, MAX_FORWARD_JUMPS, MAX_MESSAGE_KEYS};
 use super::store::CryptoStore;
 
 pub(crate) fn aes_cbc_encrypt(key: &[u8; 32], iv: &[u8; 16], plaintext: &[u8]) -> Vec<u8> {
@@ -38,14 +39,22 @@ pub fn message_encrypt<S: CryptoStore>(
     remote_address: &ProtocolAddress,
     store: &mut S,
 ) -> Result<CiphertextMessage> {
-    message_encrypt_with_policy(plaintext, remote_address, store, ProtocolPolicy::V3Only)
+    // v3 sessions never draw randomness; only SPQR, in v4 sessions, does.
+    message_encrypt_with_policy(
+        plaintext,
+        remote_address,
+        store,
+        ProtocolPolicy::V3Only,
+        &mut rand::rng(),
+    )
 }
 
-pub fn message_encrypt_with_policy<S: CryptoStore>(
+pub fn message_encrypt_with_policy<S: CryptoStore, R: CryptoRng + Rng>(
     plaintext: &[u8],
     remote_address: &ProtocolAddress,
     store: &mut S,
     policy: ProtocolPolicy,
+    csprng: &mut R,
 ) -> Result<CiphertextMessage> {
     let mut record = store
         .load_session(remote_address)?
@@ -56,7 +65,13 @@ pub fn message_encrypt_with_policy<S: CryptoStore>(
 
     policy.check(state.session_version())?;
     let chain_key = state.sender_chain_key()?;
-    let message_keys = chain_key.message_keys();
+    let (message_keys, spqr_sent) = if state.uses_spqr_derivation() {
+        let sent = spqr::send(state.pq_ratchet_state(), csprng)?;
+        let keys = MessageKeys::derive(&chain_key.message_key_seed(), sent.key.as_deref());
+        (keys, Some(sent))
+    } else {
+        (chain_key.message_keys(), None)
+    };
     let sender_ratchet_key = state.sender_ratchet_key()?;
     let previous_counter = state.previous_counter();
     let version = u8::try_from(state.session_version())
@@ -74,6 +89,7 @@ pub fn message_encrypt_with_policy<S: CryptoStore>(
         &ciphertext,
         &local_identity,
         &their_identity,
+        spqr_sent.as_ref().map_or(&[][..], |sent| &sent.message),
     );
 
     let outgoing = match state.unacknowledged_pre_key_message_items()? {
@@ -94,6 +110,9 @@ pub fn message_encrypt_with_policy<S: CryptoStore>(
     };
 
     state.set_sender_chain_key(&chain_key.next_chain_key()?)?;
+    if let Some(sent) = spqr_sent {
+        state.set_pq_ratchet_state(sent.state);
+    }
 
     commit(store, remote_address, &record)?;
     Ok(outgoing)
@@ -279,6 +298,7 @@ enum ReceiverUpdate {
 struct Verified {
     ratchet_step: Option<RatchetStep>,
     receiver_update: ReceiverUpdate,
+    pq_ratchet_state: Option<Vec<u8>>,
     plaintext: Vec<u8>,
 }
 
@@ -309,7 +329,7 @@ fn authenticate<R: CryptoRng + Rng>(
     };
 
     let counter = message.counter();
-    let (message_keys, receiver_update) = if chain_key.index > counter {
+    let (pending, receiver_update) = if chain_key.index > counter {
         let keys = state.peek_message_keys(their_ratchet_key, counter)?.ok_or(
             Error::DuplicateMessage {
                 chain_index: chain_key.index,
@@ -320,14 +340,30 @@ fn authenticate<R: CryptoRng + Rng>(
     } else {
         let (target, first_retained) = advance_to(chain_key, counter)?;
         let next = target.next_chain_key()?;
+        let keys = if state.uses_spqr_derivation() {
+            PendingKeys::Seed(target.message_key_seed())
+        } else {
+            PendingKeys::Keys(target.message_keys())
+        };
         (
-            target.message_keys(),
+            keys,
             ReceiverUpdate::Advance {
                 first_retained,
                 next,
             },
         )
     };
+
+    // As in libsignal, SPQR runs before the MAC check since the message key depends on it.
+    let spqr_received = state
+        .uses_spqr_derivation()
+        .then(|| spqr::recv(state.pq_ratchet_state(), message.pq_ratchet()))
+        .transpose()?;
+    let message_keys = pending.complete(
+        spqr_received
+            .as_ref()
+            .and_then(|received| received.key.as_deref()),
+    )?;
 
     let their_identity = state.remote_identity_key()?;
     let our_identity = state.local_identity_key()?;
@@ -339,6 +375,7 @@ fn authenticate<R: CryptoRng + Rng>(
     Ok(Verified {
         ratchet_step,
         receiver_update,
+        pq_ratchet_state: spqr_received.map(|received| received.state),
         plaintext,
     })
 }
@@ -417,6 +454,9 @@ fn apply(
             }
             state.set_receiver_chain_key(their_ratchet_key, &next)?;
         }
+    }
+    if let Some(pq_ratchet_state) = verified.pq_ratchet_state {
+        state.set_pq_ratchet_state(pq_ratchet_state);
     }
     state.clear_unacknowledged_pre_key_message();
     Ok(verified.plaintext)

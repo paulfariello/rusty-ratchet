@@ -51,15 +51,15 @@ impl ChainKey {
     }
 
     pub fn message_keys(&self) -> MessageKeys {
+        MessageKeys::derive(&self.message_key_seed(), None)
+    }
+
+    /// v4 sessions keep this seed for skipped messages: their keys also depend on
+    /// the SPQR key, known only once the message arrives.
+    pub fn message_key_seed(&self) -> Zeroizing<[u8; 32]> {
         #[cfg(test)]
         work::count(&work::MESSAGE_KEYS);
-        let seed = hmac(&*self.key, MESSAGE_KEY_SEED);
-        let okm = hkdf::<80>(None, &*seed, b"WhisperMessageKeys");
-        MessageKeys {
-            cipher_key: Zeroizing::new(okm[..32].try_into().expect("32 byte slice")),
-            mac_key: Zeroizing::new(okm[32..64].try_into().expect("32 byte slice")),
-            iv: Zeroizing::new(okm[64..].try_into().expect("16 byte slice")),
-        }
+        hmac(&*self.key, MESSAGE_KEY_SEED)
     }
 }
 
@@ -89,6 +89,18 @@ pub struct MessageKeys {
     pub(super) cipher_key: Zeroizing<[u8; 32]>,
     pub(super) mac_key: Zeroizing<[u8; 32]>,
     pub(super) iv: Zeroizing<[u8; 16]>,
+}
+
+impl MessageKeys {
+    /// The SPQR key of the message, when there is one, salts the derivation.
+    pub fn derive(seed: &[u8; 32], spqr_key: Option<&[u8]>) -> Self {
+        let okm = hkdf::<80>(spqr_key, seed, b"WhisperMessageKeys");
+        Self {
+            cipher_key: Zeroizing::new(okm[..32].try_into().expect("32 byte slice")),
+            mac_key: Zeroizing::new(okm[32..64].try_into().expect("32 byte slice")),
+            iv: Zeroizing::new(okm[64..].try_into().expect("16 byte slice")),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -124,27 +136,47 @@ fn split_root_and_chain(okm: &[u8; 64]) -> (RootKey, ChainKey) {
     (root, chain)
 }
 
-/// PQXDH appends the KEM secret after the X3DH agreements and changes the label.
-/// libsignal expands 96 bytes there, the last 32 seeding SPQR; HKDF output is a
-/// prefix stream, so the first 64 are the same either way.
+/// The keys a session starts from; PQXDH also seeds SPQR.
+pub struct InitialKeys {
+    pub root_key: RootKey,
+    pub chain_key: ChainKey,
+    pub spqr_key: Option<Zeroizing<[u8; 32]>>,
+}
+
+/// PQXDH appends the KEM secret after the X3DH agreements, changes the label and
+/// expands 32 more bytes, the SPQR authentication key.
 fn derive_initial_keys(
     agreements: &[Zeroizing<[u8; 32]>],
     kem_secret: Option<&[u8; 32]>,
-) -> (RootKey, ChainKey) {
+) -> InitialKeys {
     let mut secrets = Zeroizing::new(vec![0xFF; 32]);
     for agreement in agreements {
         secrets.extend_from_slice(&**agreement);
     }
-    let label: &[u8] = match kem_secret {
+    let (okm, spqr_key) = match kem_secret {
         Some(kem_secret) => {
             secrets.extend_from_slice(kem_secret);
-            b"WhisperText_X25519_SHA-256_CRYSTALS-KYBER-1024"
+            let okm = hkdf::<96>(
+                None,
+                &secrets,
+                b"WhisperText_X25519_SHA-256_CRYSTALS-KYBER-1024",
+            );
+            let spqr_key: [u8; 32] = okm[64..].try_into().expect("32 byte slice");
+            (
+                okm[..64].try_into().expect("64 byte slice"),
+                Some(Zeroizing::new(spqr_key)),
+            )
         }
-        None => b"WhisperText",
+        None => (*hkdf::<64>(None, &secrets, b"WhisperText"), None),
     };
-    split_root_and_chain(&hkdf::<64>(None, &secrets, label))
+    let okm = Zeroizing::new(okm);
+    let (root_key, chain_key) = split_root_and_chain(&okm);
+    InitialKeys {
+        root_key,
+        chain_key,
+        spqr_key,
+    }
 }
-
 pub fn derive_alice_keys(
     our_identity: &IdentityKeyPair,
     our_base_key: &KeyPair,
@@ -152,7 +184,7 @@ pub fn derive_alice_keys(
     their_signed_pre_key: &PublicKey,
     their_one_time_pre_key: Option<&PublicKey>,
     kem_secret: Option<&[u8; 32]>,
-) -> Result<(RootKey, ChainKey)> {
+) -> Result<InitialKeys> {
     let mut agreements = vec![
         our_identity
             .private_key()
@@ -177,7 +209,7 @@ pub fn derive_bob_keys(
     their_identity: &IdentityKey,
     their_base_key: &PublicKey,
     kem_secret: Option<&[u8; 32]>,
-) -> Result<(RootKey, ChainKey)> {
+) -> Result<InitialKeys> {
     let mut agreements = vec![
         our_signed_pre_key
             .private_key

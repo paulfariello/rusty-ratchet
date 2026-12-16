@@ -7,7 +7,8 @@ use super::identity::IdentityKey;
 use super::kem;
 use super::message::{KyberPayload, PreKeyMessage, KYBER_VERSION, PRE_KYBER_VERSION};
 use super::policy::ProtocolPolicy;
-use super::ratchet::{derive_alice_keys, derive_bob_keys};
+use super::ratchet::{derive_alice_keys, derive_bob_keys, InitialKeys};
+use super::spqr::{self, Direction};
 use super::state::{PqPreKeyBundle, PreKeyBundle, SessionRecord, SessionState};
 use super::store::CryptoStore;
 
@@ -117,7 +118,11 @@ fn initiate<S: CryptoStore, R: CryptoRng + Rng>(
         None => PRE_KYBER_VERSION,
     };
 
-    let (root_key, chain_key) = derive_alice_keys(
+    let InitialKeys {
+        root_key,
+        chain_key,
+        spqr_key,
+    } = derive_alice_keys(
         &our_identity,
         &our_base_key,
         their_identity,
@@ -148,6 +153,9 @@ fn initiate<S: CryptoStore, R: CryptoRng + Rng>(
     );
     if let Some((id, _, ciphertext)) = &encapsulated {
         state.set_unacknowledged_kyber_pre_key(*id, ciphertext);
+    }
+    if let Some(spqr_key) = &spqr_key {
+        state.set_pq_ratchet_state(spqr::session_initial_state(&**spqr_key, Direction::A2B));
     }
 
     record.promote_state(state);
@@ -202,7 +210,11 @@ pub(super) fn process_prekey<S: CryptoStore>(
         .transpose()?;
 
     let (our_identity, our_registration_id) = store.get_identity_key_pair_and_registration_id()?;
-    let (root_key, chain_key) = derive_bob_keys(
+    let InitialKeys {
+        root_key,
+        chain_key,
+        spqr_key,
+    } = derive_bob_keys(
         &our_identity,
         &our_signed_pre_key,
         our_one_time_pre_key.as_ref(),
@@ -221,6 +233,9 @@ pub(super) fn process_prekey<S: CryptoStore>(
         message.registration_id(),
     );
     state.set_sender_chain(&our_signed_pre_key, &chain_key);
+    if let Some(spqr_key) = &spqr_key {
+        state.set_pq_ratchet_state(spqr::session_initial_state(&**spqr_key, Direction::B2A));
+    }
 
     record.promote_state(state);
     log::debug!(

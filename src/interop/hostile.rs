@@ -39,6 +39,7 @@ fn forged(ratchet_key: native::PublicKey, counter: u32) -> Msg {
         &[0u8; 16],
         &identity,
         &identity,
+        &[],
     );
     Msg {
         prekey: false,

@@ -1,5 +1,5 @@
-//! Signal protocol cryptography: identity keys, X3DH and PQXDH, Double Ratchet, Signal v3
-//! and v4 messages and safety numbers, plus sealed sender and sender keys behind the
+//! Signal protocol cryptography: identity keys, X3DH and PQXDH, Double Ratchet and SPQR,
+//! Signal v3 and v4 messages and safety numbers, plus sealed sender and sender keys behind the
 //! `sealed-sender` and `sender-keys` features.
 
 mod address;
@@ -19,8 +19,6 @@ pub mod sealed_sender;
 mod sender_keys;
 mod service_id;
 mod session;
-// Wired into v4 sessions by the next commit.
-#[allow(dead_code)]
 mod spqr;
 mod state;
 mod store;
