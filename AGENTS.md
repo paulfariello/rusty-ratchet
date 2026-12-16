@@ -9,6 +9,8 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
 - `src/lib.rs` — public API (re-exports only).
 - `src/{curve,identity,address,message,proto,ratchet,session,state,store,cipher,error,fingerprint}.rs` — protocol code.
 - `src/kem.rs` (Kyber-1024 / ML-KEM-1024) and `src/policy.rs` (`ProtocolPolicy`) — PQXDH (ADR 0006, 0007).
+- `src/spqr/` — SPQR, the post-quantum ratchet of v4 sessions (ADR 0010); `src/spqr/tests.rs`
+  checks it byte for byte against Signal's `spqr` crate.
 - `src/sealed_sender/` — feature `sealed-sender`: certificates, v1 and v2 envelopes (ADR 0004).
 - `src/sender_keys/` — group messaging, feature `sender-keys` (ADR 0005).
 - `src/service_id.rs` — `Aci`/`Pni`/`ServiceId` with libsignal's binary encodings.
@@ -18,7 +20,7 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
 - `src/interop/` — `#[cfg(test)]` oracle tests against libsignal v0.20 (cross conversations,
   golden fixtures in `src/fixtures/`, wire layout, hostile inputs, limits) and against a recent
   libsignal (`libsignal_protocol_recent`, ADR 0003) for newer primitives such as safety numbers,
-  sealed sender and PQXDH (`pq.rs`, `pq_hostile.rs`, `kem.rs`; SPQR stripped, ADR 0006).
+  sealed sender, PQXDH and SPQR (`pq.rs`, `pq_hostile.rs`, `kem.rs`; ADR 0006, 0010).
   Feature-gated code is tested with `cargo test --all-features`.
 
 ## Rules
