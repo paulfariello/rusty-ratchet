@@ -181,5 +181,5 @@ fn scalar_from_hash(hash: Sha512) -> Scalar {
 fn has_small_order(raw: &[u8; KEY_LEN]) -> bool {
     MontgomeryPoint(*raw)
         .to_edwards(0)
-        .map_or(true, |point| point.is_small_order())
+        .is_none_or(|point| point.is_small_order())
 }

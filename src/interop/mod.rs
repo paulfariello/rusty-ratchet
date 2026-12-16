@@ -116,7 +116,7 @@ impl CryptoStore for MemStore {
         Ok(self
             .identities
             .get(&address.to_string())
-            .map_or(true, |stored| *stored == identity.serialize()))
+            .is_none_or(|stored| *stored == identity.serialize()))
     }
 
     fn load_session(
