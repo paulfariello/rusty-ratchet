@@ -377,129 +377,362 @@ fn server_public_params_and_signatures_match_zkgroup() {
     }
 }
 
-struct OracleDomain;
+mod credential_flows {
+    use curve25519_dalek::ristretto::RistrettoPoint;
+    use rand::{rng, RngExt};
 
-impl super::zkcredential::attributes::Domain for OracleDomain {
-    type Attribute = [curve25519_dalek::ristretto::RistrettoPoint; 2];
-    const ID: &'static str = "OracleDomain";
-    fn generators() -> [curve25519_dalek::ristretto::RistrettoPoint; 2] {
-        super::zkcredential::attributes::derive_default_generator_points::<Self>()
+    use super::random_bytes;
+    use crate::zkgroup::sho::{sho, ShoExt};
+    use crate::zkgroup::wire::serialize;
+    use crate::zkgroup::zkcredential::attributes::{
+        default_generators, DomainKeyPair, EncryptionDomain,
+    };
+    use crate::zkgroup::zkcredential::credentials::{
+        CompatibilityMode, CredentialKeyPair, LegacyMode, StandardMode,
+    };
+    use crate::zkgroup::zkcredential::issuance::IssuanceStatement;
+    use crate::zkgroup::zkcredential::presentation::{PresentationProver, PresentationVerifier};
+    use crate::zkgroup::{profile_key_encryption, uid_encryption};
+    use ::zkcredential as theirs;
+    use ::zkgroup::crypto as their_crypto;
+    use theirs::attributes::Domain as _;
+
+    struct OracleDomain;
+
+    impl EncryptionDomain for OracleDomain {
+        type Plaintext = [RistrettoPoint; 2];
+        const ID: &'static str = "OracleDomain";
+        fn generators() -> [RistrettoPoint; 2] {
+            default_generators::<Self>()
+        }
     }
-}
 
-impl ::zkcredential::attributes::Domain for OracleDomain {
-    type Attribute = [curve25519_dalek::ristretto::RistrettoPoint; 2];
-    const ID: &'static str = "OracleDomain";
-    fn G_a() -> [curve25519_dalek::ristretto::RistrettoPoint; 2] {
-        static STORAGE: std::sync::OnceLock<[curve25519_dalek::ristretto::RistrettoPoint; 2]> =
-            std::sync::OnceLock::new();
-        *::zkcredential::attributes::derive_default_generator_points::<Self>(&STORAGE)
+    impl theirs::attributes::Domain for OracleDomain {
+        type Attribute = [RistrettoPoint; 2];
+        const ID: &'static str = "OracleDomain";
+        fn G_a() -> [RistrettoPoint; 2] {
+            static STORAGE: std::sync::OnceLock<[RistrettoPoint; 2]> = std::sync::OnceLock::new();
+            *theirs::attributes::derive_default_generator_points::<Self>(&STORAGE)
+        }
     }
-}
 
-fn random_point() -> curve25519_dalek::ristretto::RistrettoPoint {
-    random_scalar() * RISTRETTO_BASEPOINT_POINT
-}
+    #[derive(Clone, Copy, Debug)]
+    enum Domain {
+        Uid,
+        ProfileKey,
+        Oracle,
+    }
 
-fn credential_flow_matches<OurMode, TheirMode>()
-where
-    OurMode: super::zkcredential::credentials::CompatibilityMode,
-    TheirMode: ::zkcredential::credentials::CompatibilityMode,
-{
-    use super::zkcredential::credentials::CredentialKeyPair;
-    use super::zkcredential::issuance::IssuanceProofBuilder;
-    use super::zkcredential::presentation::{PresentationProofBuilder, PresentationProofVerifier};
+    #[derive(Clone, Debug)]
+    enum Slot {
+        Encrypted(Domain, [RistrettoPoint; 2]),
+        Revealed(RistrettoPoint),
+    }
 
-    let server_randomness: [u8; 32] = rng().random();
-    let ours = CredentialKeyPair::<OurMode>::generate(server_randomness);
-    let theirs =
-        ::zkcredential::credentials::CredentialKeyPair::<TheirMode>::generate(server_randomness);
-    let public: u64 = rng().random();
-    let hidden = [random_point(), random_point()];
-    let revealed = random_point();
-    let message = random_bytes(rng().random_range(0..40));
-    let issue_randomness: [u8; 32] = rng().random();
+    /// One key per domain on each side; `verified` says whether the proof covers the public key.
+    struct Keys {
+        uid: (
+            uid_encryption::KeyPair,
+            their_crypto::uid_encryption::KeyPair,
+        ),
+        profile_key: (
+            profile_key_encryption::KeyPair,
+            their_crypto::profile_key_encryption::KeyPair,
+        ),
+        oracle: (
+            DomainKeyPair<OracleDomain>,
+            theirs::attributes::KeyPair<OracleDomain>,
+        ),
+        verified: [bool; 3],
+    }
 
-    let our_issued = IssuanceProofBuilder::with_authenticated_message(b"oracle", &message)
-        .add_public_attribute(&public)
-        .add_attribute(&hidden)
-        .add_attribute(&[revealed, revealed])
-        .issue(&ours, issue_randomness);
-    let their_issued = ::zkcredential::issuance::IssuanceProofBuilder::with_authenticated_message(
-        b"oracle", &message,
-    )
-    .add_public_attribute(&public)
-    .add_attribute(&hidden)
-    .add_attribute(&[revealed, revealed])
-    .issue(&theirs, issue_randomness);
-    assert_eq!(
-        super::wire::serialize(&our_issued),
-        ::zkgroup::serialize(&their_issued)
-    );
-    let credential = IssuanceProofBuilder::with_authenticated_message(b"oracle", &message)
-        .add_public_attribute(&public)
-        .add_attribute(&hidden)
-        .add_attribute(&[revealed, revealed])
-        .verify(ours.public_key(), our_issued)
-        .unwrap();
+    macro_rules! convert {
+        ($ours:expr) => {
+            ::zkgroup::deserialize(&serialize($ours)).unwrap()
+        };
+    }
 
-    let our_key = super::zkcredential::attributes::KeyPair::<OracleDomain>::derive_from(
-        &mut super::sho::sho(b"oracle key", &rng().random::<[u8; 32]>()),
-    );
-    let their_key: ::zkcredential::attributes::KeyPair<OracleDomain> =
-        ::zkgroup::deserialize(&super::wire::serialize(&our_key)).unwrap();
-    let present_randomness: [u8; 32] = rng().random();
-    let proof = PresentationProofBuilder::with_authenticated_message(b"oracle", &message)
-        .add_attribute(&hidden, &our_key)
-        .add_revealed_attribute(&revealed)
-        .add_revealed_attribute(&revealed)
-        .present::<OurMode>(ours.public_key(), &credential, present_randomness);
-    let their_credential: ::zkcredential::credentials::Credential =
-        ::zkgroup::deserialize(&super::wire::serialize(&credential)).unwrap();
-    let their_presented =
-        ::zkcredential::presentation::PresentationProofBuilder::with_authenticated_message(
-            b"oracle", &message,
-        )
-        .add_attribute(&hidden, &their_key)
-        .add_revealed_attribute(&revealed)
-        .add_revealed_attribute(&revealed)
-        .present::<TheirMode>(theirs.public_key(), &their_credential, present_randomness);
-    assert_eq!(
-        super::wire::serialize(&proof),
-        ::zkgroup::serialize(&their_presented)
-    );
-    let ciphertext = our_key.encrypt(&hidden);
-    PresentationProofVerifier::with_authenticated_message(b"oracle", &message)
-        .add_public_attribute(&public)
-        .add_attribute(&ciphertext, &our_key.public_key)
-        .add_revealed_attribute(&revealed)
-        .add_revealed_attribute(&revealed)
-        .verify(&ours, &proof)
-        .unwrap();
+    impl Keys {
+        fn random() -> Self {
+            let mut seed = sho(b"oracle keys", &rng().random::<[u8; 32]>());
+            let uid = uid_encryption::KeyPair::derive(&mut seed);
+            let profile_key = profile_key_encryption::KeyPair::derive(&mut seed);
+            let oracle = DomainKeyPair::<OracleDomain>::derive(&mut seed);
+            Self {
+                uid: (uid.clone(), convert!(&uid)),
+                profile_key: (profile_key.clone(), convert!(&profile_key)),
+                oracle: (oracle.clone(), convert!(&oracle)),
+                verified: rng().random(),
+            }
+        }
+    }
 
-    let their_proof: ::zkcredential::presentation::PresentationProof =
-        ::zkgroup::deserialize(&super::wire::serialize(&proof)).unwrap();
-    let their_ciphertext: ::zkcredential::attributes::Ciphertext<OracleDomain> =
-        ::zkgroup::deserialize(&super::wire::serialize(&ciphertext)).unwrap();
-    let their_public_key: ::zkcredential::attributes::PublicKey<OracleDomain> =
-        ::zkgroup::deserialize(&super::wire::serialize(&our_key.public_key)).unwrap();
-    ::zkcredential::presentation::PresentationProofVerifier::with_authenticated_message(
-        b"oracle", &message,
-    )
-    .add_public_attribute(&public)
-    .add_attribute(&their_ciphertext, &their_public_key)
-    .add_revealed_attribute(&revealed)
-    .add_revealed_attribute(&revealed)
-    .verify(&theirs, &their_proof)
-    .unwrap();
-}
+    /// Runs `$body` with `$ours`/`$theirs` bound to that domain's keys and `$verified` to its
+    /// flag; each arm is type-checked on its own, so the body stays generic over the domain.
+    macro_rules! with_keys {
+        ($keys:expr, $domain:expr, |$ours:ident, $theirs:ident, $verified:ident| $body:expr) => {
+            match $domain {
+                Domain::Uid => {
+                    let ($ours, $theirs, $verified) =
+                        (&$keys.uid.0, &$keys.uid.1, $keys.verified[0]);
+                    $body
+                }
+                Domain::ProfileKey => {
+                    let ($ours, $theirs, $verified) = (
+                        &$keys.profile_key.0,
+                        &$keys.profile_key.1,
+                        $keys.verified[1],
+                    );
+                    $body
+                }
+                Domain::Oracle => {
+                    let ($ours, $theirs, $verified) =
+                        (&$keys.oracle.0, &$keys.oracle.1, $keys.verified[2]);
+                    $body
+                }
+            }
+        };
+    }
 
-#[test]
-fn zkcredential_issuance_and_presentation_match_libsignal() {
-    use super::zkcredential::credentials as ours;
-    use ::zkcredential::credentials as theirs;
-    for _ in 0..8 {
-        credential_flow_matches::<ours::StandardMode, theirs::StandardMode>();
-        credential_flow_matches::<ours::LegacyMode, theirs::LegacyMode>();
+    fn random_point() -> RistrettoPoint {
+        sho(b"oracle point", &rng().random::<[u8; 32]>()).get_point()
+    }
+
+    fn encrypted(domain: Domain) -> Slot {
+        Slot::Encrypted(domain, [random_point(), random_point()])
+    }
+
+    fn revealed_pair() -> [Slot; 2] {
+        [
+            Slot::Revealed(random_point()),
+            Slot::Revealed(random_point()),
+        ]
+    }
+
+    /// Up to six points; revealed slots come in pairs because issuance takes two-point attributes.
+    fn random_shape() -> Vec<Slot> {
+        let mut shape = Vec::new();
+        let mut points = 0;
+        while points == 0 || (points < 6 && rng().random_bool(0.6)) {
+            if rng().random_bool(0.6) {
+                let domain =
+                    [Domain::Uid, Domain::ProfileKey, Domain::Oracle][rng().random_range(0..3)];
+                shape.push(encrypted(domain));
+            } else {
+                shape.extend(revealed_pair());
+            }
+            points += 2;
+        }
+        shape
+    }
+
+    fn issued_points(shape: &[Slot]) -> Vec<RistrettoPoint> {
+        shape
+            .iter()
+            .flat_map(|slot| match slot {
+                Slot::Encrypted(_, points) => points.to_vec(),
+                Slot::Revealed(point) => vec![*point],
+            })
+            .collect()
+    }
+
+    fn flow_matches<OurMode, TheirMode>(shape: &[Slot], message: &[u8], keys: &Keys)
+    where
+        OurMode: CompatibilityMode,
+        TheirMode: theirs::credentials::CompatibilityMode,
+    {
+        let server_randomness: [u8; 32] = rng().random();
+        let ours = CredentialKeyPair::<OurMode>::generate(server_randomness);
+        let their_server =
+            theirs::credentials::CredentialKeyPair::<TheirMode>::generate(server_randomness);
+        let clear: u64 = rng().random();
+        let points = issued_points(shape);
+        let pairs: Vec<[RistrettoPoint; 2]> = points.as_chunks::<2>().0.to_vec();
+
+        let agreed = || {
+            pairs.iter().fold(
+                IssuanceStatement::new(b"oracle", message).clear(&clear),
+                |st, pair| st.hidden(pair),
+            )
+        };
+        let issue_randomness: [u8; 32] = rng().random();
+        let our_issued = agreed().issue(&ours, issue_randomness).unwrap();
+        let their_issued = pairs
+            .iter()
+            .fold(
+                theirs::issuance::IssuanceProofBuilder::with_authenticated_message(
+                    b"oracle", message,
+                )
+                .add_public_attribute(&clear),
+                |builder, pair| builder.add_attribute(pair),
+            )
+            .issue(&their_server, issue_randomness);
+        assert_eq!(serialize(&our_issued), ::zkgroup::serialize(&their_issued));
+        let credential = agreed().receive(ours.public_key(), our_issued).unwrap();
+        let their_credential: theirs::credentials::Credential = convert!(&credential);
+
+        let present_randomness: [u8; 32] = rng().random();
+        let proof = shape
+            .iter()
+            .fold(
+                PresentationProver::new(message),
+                |prover, slot| match slot {
+                    Slot::Revealed(_) => prover.revealed(),
+                    Slot::Encrypted(domain, plain) => {
+                        with_keys!(keys, *domain, |key, _t, verified| {
+                            if verified {
+                                prover.encrypted(plain, key)
+                            } else {
+                                prover.encrypted_with_unverified_key(plain, key)
+                            }
+                        })
+                    }
+                },
+            )
+            .prove::<OurMode>(ours.public_key(), &credential, present_randomness)
+            .unwrap();
+        let their_proof = shape
+            .iter()
+            .fold(
+                theirs::presentation::PresentationProofBuilder::with_authenticated_message(
+                    b"oracle", message,
+                ),
+                |prover, slot| match slot {
+                    Slot::Revealed(point) => prover.add_revealed_attribute(point),
+                    Slot::Encrypted(domain, plain) => {
+                        with_keys!(keys, *domain, |_o, key, verified| {
+                            if verified {
+                                prover.add_attribute(plain, key)
+                            } else {
+                                prover.add_attribute_without_verified_key(plain, key)
+                            }
+                        })
+                    }
+                },
+            )
+            .present::<TheirMode>(
+                their_server.public_key(),
+                &their_credential,
+                present_randomness,
+            );
+        assert_eq!(serialize(&proof), ::zkgroup::serialize(&their_proof));
+
+        let ciphertexts: Vec<Option<[RistrettoPoint; 2]>> = shape
+            .iter()
+            .map(|slot| match slot {
+                Slot::Revealed(_) => None,
+                Slot::Encrypted(domain, plain) => with_keys!(keys, *domain, |key, _t, _v| {
+                    Some(*key.encrypt_points::<()>(plain).get())
+                }),
+            })
+            .collect();
+
+        let our_verifier = shape.iter().zip(&ciphertexts).fold(
+            PresentationVerifier::new(b"oracle", message).clear(&clear),
+            |verifier, (slot, ciphertext)| match (slot, ciphertext) {
+                (Slot::Encrypted(domain, _), Some(ct)) => {
+                    with_keys!(keys, *domain, |key, _t, verified| {
+                        if verified {
+                            verifier.encrypted(ct, &key.public_key())
+                        } else {
+                            with_unverified(verifier, ct, key)
+                        }
+                    })
+                }
+                (Slot::Revealed(point), _) => verifier.revealed(point),
+                _ => unreachable!(),
+            },
+        );
+        assert_eq!(our_verifier.verify(&ours, &proof), Ok(()));
+
+        let their_server_proof: theirs::presentation::PresentationProof = convert!(&proof);
+        shape
+            .iter()
+            .zip(&ciphertexts)
+            .fold(
+                theirs::presentation::PresentationProofVerifier::with_authenticated_message(
+                    b"oracle", message,
+                )
+                .add_public_attribute(&clear),
+                |verifier, (slot, ciphertext)| match (slot, ciphertext) {
+                    (Slot::Encrypted(domain, _), Some(ct)) => {
+                        with_keys!(keys, *domain, |_o, key, verified| {
+                            if verified {
+                                verifier.add_attribute(ct, &key.public_key)
+                            } else {
+                                verifier.add_attribute_without_verified_key(ct, id_of(key))
+                            }
+                        })
+                    }
+                    (Slot::Revealed(point), _) => verifier.add_revealed_attribute(point),
+                    _ => unreachable!(),
+                },
+            )
+            .verify(&their_server, &their_server_proof)
+            .unwrap();
+    }
+
+    fn with_unverified<'a, D: EncryptionDomain>(
+        verifier: PresentationVerifier<'a>,
+        ciphertext: &[RistrettoPoint; 2],
+        _key: &DomainKeyPair<D>,
+    ) -> PresentationVerifier<'a> {
+        verifier.encrypted_with_unverified_key::<D>(ciphertext)
+    }
+
+    fn id_of<D: theirs::attributes::Domain>(_key: &theirs::attributes::KeyPair<D>) -> &'static str {
+        D::ID
+    }
+
+    fn both_modes(shape: &[Slot], message: &[u8]) {
+        let keys = Keys::random();
+        flow_matches::<StandardMode, theirs::credentials::StandardMode>(shape, message, &keys);
+        flow_matches::<LegacyMode, theirs::credentials::LegacyMode>(shape, message, &keys);
+    }
+
+    #[test]
+    fn fixed_shapes_match_zkcredential() {
+        let mut two_domains = vec![encrypted(Domain::Uid), encrypted(Domain::ProfileKey)];
+        two_domains.extend(revealed_pair());
+        for (shape, message) in [
+            (vec![encrypted(Domain::Oracle)], b"msg".to_vec()),
+            (vec![encrypted(Domain::Uid)], Vec::new()),
+            (two_domains, b"two domains".to_vec()),
+            (revealed_pair().to_vec(), Vec::new()),
+            (
+                vec![encrypted(Domain::Oracle), encrypted(Domain::Oracle)],
+                Vec::new(),
+            ),
+        ] {
+            both_modes(&shape, &message);
+        }
+    }
+
+    #[test]
+    fn random_shapes_match_zkcredential() {
+        for _ in 0..12 {
+            let message = random_bytes(rng().random_range(0..40));
+            both_modes(&random_shape(), &message);
+        }
+    }
+
+    #[test]
+    fn real_domains_use_libsignal_ids_and_generators() {
+        assert_eq!(
+            uid_encryption::UidEncryptionDomain::ID,
+            their_crypto::uid_encryption::UidEncryptionDomain::ID
+        );
+        assert_eq!(
+            uid_encryption::UidEncryptionDomain::generators(),
+            their_crypto::uid_encryption::UidEncryptionDomain::G_a()
+        );
+        assert_eq!(
+            profile_key_encryption::ProfileKeyEncryptionDomain::ID,
+            their_crypto::profile_key_encryption::ProfileKeyEncryptionDomain::ID
+        );
+        assert_eq!(
+            profile_key_encryption::ProfileKeyEncryptionDomain::generators(),
+            their_crypto::profile_key_encryption::ProfileKeyEncryptionDomain::G_a()
+        );
     }
 }

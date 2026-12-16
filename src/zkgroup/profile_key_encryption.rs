@@ -7,7 +7,7 @@ use subtle::{ConditionallySelectable, ConstantTimeEq, CtOption};
 
 use super::error::{Error, Result};
 use super::sho::{sho, ShoApi, ShoExt, ShoHmacSha256};
-use super::zkcredential::attributes::{self, Attribute, Domain};
+use super::zkcredential::attributes::{self, EncryptionDomain, HiddenAttribute};
 
 pub const PROFILE_KEY_LEN: usize = 32;
 
@@ -48,8 +48,8 @@ fn calc_m3(bytes: [u8; PROFILE_KEY_LEN], uuid: [u8; 16]) -> RistrettoPoint {
     seed.get_point_single_elligator()
 }
 
-impl Attribute for ProfileKeyStruct {
-    fn as_points(&self) -> [RistrettoPoint; 2] {
+impl HiddenAttribute for ProfileKeyStruct {
+    fn to_points(&self) -> [RistrettoPoint; 2] {
         [self.M3, self.M4]
     }
 }
@@ -64,16 +64,16 @@ static GENERATORS: LazyLock<[RistrettoPoint; 2]> = LazyLock::new(|| {
     [s.get_point(), s.get_point()]
 });
 
-impl Domain for ProfileKeyEncryptionDomain {
-    type Attribute = ProfileKeyStruct;
+impl EncryptionDomain for ProfileKeyEncryptionDomain {
+    type Plaintext = ProfileKeyStruct;
     const ID: &'static str = "Signal_ZKGroup_20231011_ProfileKeyEncryption";
     fn generators() -> [RistrettoPoint; 2] {
         *GENERATORS
     }
 }
 
-pub type KeyPair = attributes::KeyPair<ProfileKeyEncryptionDomain>;
-pub type PublicKey = attributes::PublicKey<ProfileKeyEncryptionDomain>;
+pub type KeyPair = attributes::DomainKeyPair<ProfileKeyEncryptionDomain>;
+pub type PublicKey = attributes::DomainPublicKey<ProfileKeyEncryptionDomain>;
 pub type Ciphertext = attributes::Ciphertext<ProfileKeyEncryptionDomain>;
 
 impl ProfileKeyEncryptionDomain {
@@ -82,8 +82,8 @@ impl ProfileKeyEncryptionDomain {
         ciphertext: &Ciphertext,
         uuid: [u8; 16],
     ) -> Result<[u8; PROFILE_KEY_LEN]> {
-        let m4 = key_pair.decrypt_to_second_point(ciphertext)?;
-        let target_m3 = key_pair.a1.invert() * ciphertext.E_A1;
+        let m4 = key_pair.recover_second_point(ciphertext)?;
+        let target_m3 = key_pair.recover_first_point(ciphertext);
         let inverses = m4.map_to_curve_inverse();
         let positive: &[CtOption<[u8; 32]>; 8] = inverses.first_chunk().expect("sixteen inverses");
         decrypt_from_candidates(uuid, target_m3, positive)
@@ -141,7 +141,7 @@ mod tests {
     }
 
     fn key_pair() -> KeyPair {
-        KeyPair::derive_from(&mut sho(
+        KeyPair::derive(&mut sho(
             b"Test_Profile_Key_Encryption",
             &test_array_32(100),
         ))

@@ -1,21 +1,17 @@
-//! Non-blind issuance: the server MACs attributes it knows and proves it used its published key.
+//! Non-blind issuance: the server MACs attributes it knows in full and proves it used the key it
+//! published, so the receiver can later present the credential unlinkably.
 
 use curve25519_dalek::ristretto::RistrettoPoint;
-use curve25519_dalek::traits::Identity;
 
-use super::attributes::{Attribute, PublicAttribute};
+use super::attributes::{ClearAttribute, HiddenAttribute};
 use super::credentials::{
     CompatibilityMode, Credential, CredentialKeyPair, CredentialPrivateKey, CredentialPublicKey,
     SystemParams, NUM_SUPPORTED_ATTRS, RANDOMNESS_LEN,
 };
 use crate::zkgroup::error::{Error, Result};
-use crate::zkgroup::poksho::{PointArgs, ScalarArgs, Statement};
+use crate::zkgroup::poksho::{Name, PointArgs, ScalarArgs, Statement};
 use crate::zkgroup::sho::{ShoApi, ShoExt, ShoHmacSha256};
 use crate::zkgroup::wire::wire_struct;
-
-const Y: [&str; NUM_SUPPORTED_ATTRS] = ["y0", "y1", "y2", "y3", "y4", "y5", "y6"];
-const G_Y: [&str; NUM_SUPPORTED_ATTRS] = ["G_y0", "G_y1", "G_y2", "G_y3", "G_y4", "G_y5", "G_y6"];
-const M: [&str; NUM_SUPPORTED_ATTRS] = ["M0", "M1", "M2", "M3", "M4", "M5", "M6"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IssuanceProof {
@@ -28,144 +24,162 @@ wire_struct!(IssuanceProof {
     poksho_proof
 });
 
-/// Collects the attributes in the order both sides agree on, then issues or verifies.
-pub struct IssuanceProofBuilder<'a> {
-    public_attrs: ShoHmacSha256,
-    attr_points: Vec<RistrettoPoint>,
-    authenticated_message: &'a [u8],
+/// The attributes the issuer and the receiver agree on, added in the same order on both sides.
+pub struct IssuanceStatement<'a> {
+    clear: ShoHmacSha256,
+    hidden: Vec<RistrettoPoint>,
+    message: &'a [u8],
 }
 
-impl<'a> IssuanceProofBuilder<'a> {
-    pub fn new(label: &[u8]) -> Self {
-        Self::with_authenticated_message(label, &[])
-    }
-
-    pub fn with_authenticated_message(label: &[u8], message: &'a [u8]) -> Self {
+impl<'a> IssuanceStatement<'a> {
+    /// The label names the credential kind; `message` is bound into the proof.
+    pub fn new(label: &[u8], message: &'a [u8]) -> Self {
         Self {
-            public_attrs: ShoHmacSha256::new(label),
-            attr_points: vec![RistrettoPoint::identity()],
-            authenticated_message: message,
+            clear: ShoHmacSha256::new(label),
+            hidden: Vec::new(),
+            message,
         }
     }
 
-    pub fn add_public_attribute(mut self, attribute: &dyn PublicAttribute) -> Self {
-        attribute.hash_into(&mut self.public_attrs);
-        self.public_attrs.ratchet();
+    pub fn clear(mut self, attribute: &dyn ClearAttribute) -> Self {
+        attribute.absorb_into(&mut self.clear);
+        self.clear.ratchet();
         self
     }
 
-    pub fn add_attribute(mut self, attribute: &dyn Attribute) -> Self {
-        self.attr_points.extend(attribute.as_points());
-        assert!(
-            self.attr_points.len() <= NUM_SUPPORTED_ATTRS,
-            "at most three two-point attributes"
-        );
+    pub fn hidden(mut self, attribute: &dyn HiddenAttribute) -> Self {
+        self.hidden.extend(attribute.to_points());
         self
     }
 
-    fn statement(&self) -> Statement {
-        let n = self.attr_points.len();
-        let mut st = Statement::new();
-        st.add("C_W", &[("w", "G_w"), ("wprime", "G_wprime")]);
-        let g_v_minus_i: Vec<_> = [("x0", "G_x0"), ("x1", "G_x1")]
-            .into_iter()
-            .chain(Y.into_iter().zip(G_Y))
-            .take(2 + n)
-            .collect();
-        st.add("G_V-I", &g_v_minus_i);
-        let v: Vec<_> = [("w", "G_w"), ("x0", "U"), ("x1", "tU")]
-            .into_iter()
-            .chain(Y.into_iter().zip(M))
-            .take(3 + n)
-            .collect();
-        st.add("V", &v);
-        st
-    }
-
-    /// Slot zero holds the hash of every public attribute.
-    fn finalize_public_attrs(&mut self) {
-        self.attr_points[0] = self.public_attrs.get_point();
-    }
-
-    fn scalar_args(&self, private_key: &CredentialPrivateKey, legacy: bool) -> ScalarArgs {
-        let n = self.attr_points.len();
-        let mut args = ScalarArgs::new();
-        args.add("w", private_key.w);
-        args.add("wprime", private_key.wprime);
-        args.add("x0", private_key.x0);
-        args.add("x1", private_key.x1);
-        args.add("y0", private_key.y0(legacy, n));
-        for (name, y) in Y.iter().zip(&private_key.y).take(n).skip(1) {
-            args.add(*name, *y);
-        }
-        args
-    }
-
-    fn point_args(&self, key: &CredentialPublicKey, credential: &Credential) -> PointArgs {
-        let system = SystemParams::get();
-        let n = self.attr_points.len();
-        let mut args = PointArgs::new();
-        args.add("C_W", key.C_W);
-        args.add("G_w", system.G_w);
-        args.add("G_wprime", system.G_wprime);
-        args.add("G_V-I", system.G_V - key.I(n));
-        args.add("G_x0", system.G_x0);
-        args.add("G_x1", system.G_x1);
-        for (name, g) in G_Y.iter().zip(&system.G_y).take(n) {
-            args.add(*name, *g);
-        }
-        args.add("V", credential.V);
-        args.add("U", credential.U);
-        args.add("tU", credential.t * credential.U);
-        for (name, m) in M.iter().zip(&self.attr_points) {
-            args.add(*name, *m);
-        }
-        args
-    }
-
-    pub fn issue<Mode: CompatibilityMode>(
-        mut self,
-        key_pair: &CredentialKeyPair<Mode>,
+    pub fn issue<M: CompatibilityMode>(
+        self,
+        key_pair: &CredentialKeyPair<M>,
         randomness: [u8; RANDOMNESS_LEN],
-    ) -> IssuanceProof {
-        self.finalize_public_attrs();
+    ) -> Result<IssuanceProof> {
+        let message = self.message;
+        let points = self.into_points()?;
         let mut sho = ShoHmacSha256::new(b"Signal_ZKCredential_Issuance_20230410");
         sho.absorb_and_ratchet(&randomness);
-        let n = self.attr_points.len();
-        let credential =
-            key_pair
-                .private_key()
-                .credential_core(&self.attr_points, n, Mode::LEGACY, &mut sho);
-        let poksho_proof = self
-            .statement()
+        let credential = key_pair.private_key().mac(&points, M::LEGACY, &mut sho);
+        let poksho_proof = statement(points.len())
             .prove(
-                &self.scalar_args(key_pair.private_key(), Mode::LEGACY),
-                &self.point_args(key_pair.public_key(), &credential),
-                self.authenticated_message,
+                &secrets(key_pair.private_key(), M::LEGACY, points.len()),
+                &publics(key_pair.public_key(), &credential, &points)?,
+                message,
                 &sho.squeeze_array(),
             )
-            .expect("an honestly issued credential proves");
-        IssuanceProof {
+            .map_err(|_| Error::Verification)?;
+        Ok(IssuanceProof {
             credential,
             poksho_proof,
-        }
+        })
     }
 
-    pub fn verify(
-        mut self,
+    /// Checks that `proof` MACs exactly these attributes under `public_key`.
+    pub fn receive(
+        self,
         public_key: &CredentialPublicKey,
         proof: IssuanceProof,
     ) -> Result<Credential> {
-        self.finalize_public_attrs();
-        self.statement()
+        let message = self.message;
+        let points = self.into_points()?;
+        statement(points.len())
             .verify_proof(
                 &proof.poksho_proof,
-                &self.point_args(public_key, &proof.credential),
-                self.authenticated_message,
+                &publics(public_key, &proof.credential, &points)?,
+                message,
             )
             .map_err(|_| Error::Verification)?;
         Ok(proof.credential)
     }
+
+    /// Slot zero stands for every clear attribute at once.
+    fn into_points(mut self) -> Result<Vec<RistrettoPoint>> {
+        let count = self.hidden.len() + 1;
+        if !(2..=NUM_SUPPORTED_ATTRS).contains(&count) {
+            return Err(Error::Usage(
+                "issuance needs one to three hidden attributes",
+            ));
+        }
+        let mut points = Vec::with_capacity(count);
+        points.push(self.clear.get_point());
+        points.append(&mut self.hidden);
+        Ok(points)
+    }
+}
+
+fn name(prefix: &str, index: usize) -> Name {
+    format!("{prefix}{index}").into()
+}
+
+/// `C_W = w*G_w + w'*G_w'`, `G_V - I = x0*G_x0 + x1*G_x1 + Σ y_i*G_y_i`,
+/// `V = w*G_w + x0*U + x1*tU + Σ y_i*M_i`; the order and names are part of the proof.
+fn statement(count: usize) -> Statement {
+    let mut st = Statement::new();
+    st.add("C_W", &[("w", "G_w"), ("wprime", "G_wprime")]);
+    let ys = || (0..count).map(|i| name("y", i));
+    st.add_owned(
+        "G_V-I",
+        [("x0", "G_x0"), ("x1", "G_x1")]
+            .map(|(s, p)| (Name::from(s), Name::from(p)))
+            .into_iter()
+            .chain(ys().zip((0..count).map(|i| name("G_y", i)))),
+    );
+    st.add_owned(
+        "V",
+        [("w", "G_w"), ("x0", "U"), ("x1", "tU")]
+            .map(|(s, p)| (Name::from(s), Name::from(p)))
+            .into_iter()
+            .chain(ys().zip((0..count).map(|i| name("M", i)))),
+    );
+    st
+}
+
+fn secrets(key: &CredentialPrivateKey, legacy: bool, count: usize) -> ScalarArgs {
+    let mut args = ScalarArgs::new();
+    for (label, value) in [
+        ("w", key.w),
+        ("wprime", key.wprime),
+        ("x0", key.x0),
+        ("x1", key.x1),
+    ] {
+        args.add(label, value);
+    }
+    for (i, y) in key.coefficients(legacy, count).into_iter().enumerate() {
+        args.add(name("y", i), y);
+    }
+    args
+}
+
+fn publics(
+    key: &CredentialPublicKey,
+    credential: &Credential,
+    points: &[RistrettoPoint],
+) -> Result<PointArgs> {
+    let system = SystemParams::get();
+    let i = key
+        .key_for(points.len())
+        .ok_or(Error::Usage("unsupported attribute count"))?;
+    let mut args = PointArgs::new();
+    for (label, value) in [
+        ("C_W", key.C_W),
+        ("G_w", system.G_w),
+        ("G_wprime", system.G_wprime),
+        ("G_V-I", system.G_V - i),
+        ("G_x0", system.G_x0),
+        ("G_x1", system.G_x1),
+        ("V", credential.V),
+        ("U", credential.U),
+        ("tU", credential.t * credential.U),
+    ] {
+        args.add(label, value);
+    }
+    for (i, (generator, point)) in system.G_y.iter().zip(points).enumerate() {
+        args.add(name("G_y", i), *generator);
+        args.add(name("M", i), *point);
+    }
+    Ok(args)
 }
 
 #[cfg(test)]
@@ -180,27 +194,29 @@ mod tests {
         [s.get_point(), s.get_point()]
     }
 
-    fn builder(message: &[u8]) -> IssuanceProofBuilder<'_> {
-        IssuanceProofBuilder::with_authenticated_message(b"test", message)
-            .add_public_attribute(&42u64)
-            .add_attribute(&points(b"first"))
-            .add_attribute(&points(b"second"))
+    fn agreed(message: &[u8]) -> IssuanceStatement<'_> {
+        IssuanceStatement::new(b"test", message)
+            .clear(&42u64)
+            .hidden(&points(b"first"))
+            .hidden(&points(b"second"))
     }
 
-    fn round_trip<Mode: CompatibilityMode>() {
-        let key_pair = CredentialKeyPair::<Mode>::generate([1; RANDOMNESS_LEN]);
-        let proof = builder(b"msg").issue(&key_pair, [2; RANDOMNESS_LEN]);
+    fn round_trip<M: CompatibilityMode>() {
+        let key_pair = CredentialKeyPair::<M>::generate([1; RANDOMNESS_LEN]);
+        let proof = agreed(b"msg")
+            .issue(&key_pair, [2; RANDOMNESS_LEN])
+            .unwrap();
         let proof: IssuanceProof = deserialize(&serialize(&proof), "proof").unwrap();
-        assert!(builder(b"msg")
-            .verify(key_pair.public_key(), proof.clone())
+        assert!(agreed(b"msg")
+            .receive(key_pair.public_key(), proof.clone())
             .is_ok());
         assert_eq!(
-            builder(b"other").verify(key_pair.public_key(), proof.clone()),
+            agreed(b"other").receive(key_pair.public_key(), proof.clone()),
             Err(Error::Verification)
         );
-        let other_key = CredentialKeyPair::<Mode>::generate([3; RANDOMNESS_LEN]);
+        let other_key = CredentialKeyPair::<M>::generate([3; RANDOMNESS_LEN]);
         assert_eq!(
-            builder(b"msg").verify(other_key.public_key(), proof),
+            agreed(b"msg").receive(other_key.public_key(), proof),
             Err(Error::Verification)
         );
     }
@@ -209,5 +225,22 @@ mod tests {
     fn issued_credentials_verify_only_with_matching_inputs() {
         round_trip::<StandardMode>();
         round_trip::<LegacyMode>();
+    }
+
+    #[test]
+    fn unsupported_attribute_counts_are_errors_not_panics() {
+        let key_pair = CredentialKeyPair::<StandardMode>::generate([1; RANDOMNESS_LEN]);
+        let bare = IssuanceStatement::new(b"test", b"").clear(&1u32);
+        assert!(matches!(
+            bare.issue(&key_pair, [2; RANDOMNESS_LEN]),
+            Err(Error::Usage(_))
+        ));
+        let crowded = (0..4).fold(IssuanceStatement::new(b"test", b""), |st, i| {
+            st.hidden(&points(&[i]))
+        });
+        assert!(matches!(
+            crowded.issue(&key_pair, [2; RANDOMNESS_LEN]),
+            Err(Error::Usage(_))
+        ));
     }
 }

@@ -12,7 +12,8 @@ every type must reproduce that layout exactly.
 
 ## Decision
 
-- `src/zkgroup/` mirrors libsignal's layering, written from scratch: `sho` (ShoSha256,
+- `src/zkgroup/` follows libsignal's layering, written from the protocol rather than from
+  libsignal's code: `sho` (ShoSha256,
   ShoHmacSha256), `poksho` (statements, proofs, Schnorr signatures), `zkcredential/`
   (attributes, credentials, issuance, presentation), then the zkgroup values (`uid_encryption`,
   `profile_key_*`, `group_params`, `server_params`). Follow-up credential kinds add modules
@@ -34,6 +35,14 @@ every type must reproduce that layout exactly.
   implemented yet.
 - Method names drop libsignal's `get_` prefixes (`public_params()`, `commitment(aci)`,
   `version(aci)`); wire formats and domain-separation labels are unchanged.
+- Only the protocol is shared with libsignal: wire layouts, labels, and the order and names of
+  poksho statement equations (they feed the proof transcript). The zkcredential layer has its own
+  API and internals (`IssuanceStatement`, `PresentationProver`/`PresentationVerifier` over one
+  shared `Layout`, `InDomain` tagged values). A first version tracked libsignal's private helper
+  types too closely for an MPL-2.0 crate; a review measured it and it was rewritten. Token-level
+  similarity to libsignal v0.109.3 (comments and tests removed) is now about 0.3 to 0.45 per
+  zkcredential file, the longest shared runs being protocol constants (statement equations,
+  labels).
 - The oracle is libsignal `v0.109.3` (`zkgroup`, `zkcredential`, `poksho`, `libsignal-core`) as
   git dev-dependencies, next to the existing v0.20 `libsignal-protocol` oracle. Tests compare
   bytes with published libsignal vectors and with randomised oracle runs.

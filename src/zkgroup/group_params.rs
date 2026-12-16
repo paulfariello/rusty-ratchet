@@ -44,7 +44,7 @@ impl GroupMasterKey {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct GroupSecretParams {
     reserved: Reserved,
     master_key: GroupMasterKey,
@@ -125,8 +125,8 @@ impl GroupSecretParams {
         );
         let group_id = sho.squeeze_array();
         let blob_key = sho.squeeze_array();
-        let uid_enc_key_pair = uid_encryption::KeyPair::derive_from(&mut sho);
-        let profile_key_enc_key_pair = profile_key_encryption::KeyPair::derive_from(&mut sho);
+        let uid_enc_key_pair = uid_encryption::KeyPair::derive(&mut sho);
+        let profile_key_enc_key_pair = profile_key_encryption::KeyPair::derive(&mut sho);
         Self {
             reserved: Reserved::default(),
             master_key,
@@ -149,8 +149,8 @@ impl GroupSecretParams {
         GroupPublicParams {
             reserved: Reserved::default(),
             group_id: self.group_id,
-            uid_enc_public_key: self.uid_enc_key_pair.public_key,
-            profile_key_enc_public_key: self.profile_key_enc_key_pair.public_key,
+            uid_enc_public_key: self.uid_enc_key_pair.public_key(),
+            profile_key_enc_public_key: self.profile_key_enc_key_pair.public_key(),
         }
     }
 

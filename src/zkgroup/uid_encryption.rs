@@ -8,7 +8,7 @@ use subtle::{ConditionallySelectable, ConstantTimeEq};
 
 use super::error::{Error, Result};
 use super::sho::{sho, ShoApi, ShoExt, ShoHmacSha256};
-use super::zkcredential::attributes::{self, Attribute, Domain};
+use super::zkcredential::attributes::{self, EncryptionDomain, HiddenAttribute};
 use crate::{Aci, Pni, ServiceId};
 
 /// `M1` binds the full service ID (so ACIs and PNIs differ); `M2` Lizard-encodes the UUID so
@@ -38,8 +38,8 @@ impl UidStruct {
     }
 }
 
-impl Attribute for UidStruct {
-    fn as_points(&self) -> [RistrettoPoint; 2] {
+impl HiddenAttribute for UidStruct {
+    fn to_points(&self) -> [RistrettoPoint; 2] {
         [self.M1, self.M2]
     }
 }
@@ -54,27 +54,27 @@ static GENERATORS: LazyLock<[RistrettoPoint; 2]> = LazyLock::new(|| {
     [s.get_point(), s.get_point()]
 });
 
-impl Domain for UidEncryptionDomain {
-    type Attribute = UidStruct;
+impl EncryptionDomain for UidEncryptionDomain {
+    type Plaintext = UidStruct;
     const ID: &'static str = "Signal_ZKGroup_20230419_UidEncryption";
     fn generators() -> [RistrettoPoint; 2] {
         *GENERATORS
     }
 }
 
-pub type KeyPair = attributes::KeyPair<UidEncryptionDomain>;
-pub type PublicKey = attributes::PublicKey<UidEncryptionDomain>;
+pub type KeyPair = attributes::DomainKeyPair<UidEncryptionDomain>;
+pub type PublicKey = attributes::DomainPublicKey<UidEncryptionDomain>;
 pub type Ciphertext = attributes::Ciphertext<UidEncryptionDomain>;
 
 impl UidEncryptionDomain {
     pub fn decrypt(key_pair: &KeyPair, ciphertext: &Ciphertext) -> Result<ServiceId> {
-        let m2 = key_pair.decrypt_to_second_point(ciphertext)?;
+        let m2 = key_pair.recover_second_point(ciphertext)?;
         let uuid = m2.lizard_decode::<Sha256>().ok_or(Error::Verification)?;
         let candidates = [
             ServiceId::from(Aci::from_uuid_bytes(uuid)),
             ServiceId::from(Pni::from_uuid_bytes(uuid)),
         ];
-        let m1 = key_pair.a1.invert() * ciphertext.E_A1;
+        let m1 = key_pair.recover_first_point(ciphertext);
         let mut index = u8::MAX;
         for (i, candidate) in candidates.iter().enumerate() {
             index.conditional_assign(&(i as u8), m1.ct_eq(&UidStruct::calc_m1(*candidate)));
@@ -107,12 +107,12 @@ mod tests {
 
     #[test]
     fn aci_encryption_matches_libsignal_vector() {
-        let key_pair = KeyPair::derive_from(&mut sho(b"Test_Uid_Encryption", &test_array_32(0)));
+        let key_pair = KeyPair::derive(&mut sho(b"Test_Uid_Encryption", &test_array_32(0)));
         let key_pair_bytes = serialize(&key_pair);
         assert!(deserialize::<KeyPair>(&key_pair_bytes[..95], "key pair").is_err());
         assert_eq!(
             deserialize::<KeyPair>(&key_pair_bytes, "key pair"),
-            Ok(key_pair)
+            Ok(key_pair.clone())
         );
 
         let aci = ServiceId::from(Aci::from_uuid_bytes(test_array_16(0)));
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn pni_decrypts_as_a_pni() {
-        let key_pair = KeyPair::derive_from(&mut sho(b"Test_Pni_Encryption", &[]));
+        let key_pair = KeyPair::derive(&mut sho(b"Test_Pni_Encryption", &[]));
         let pni = ServiceId::from(Pni::from_uuid_bytes(test_array_16(0)));
         let ciphertext = key_pair.encrypt(&UidStruct::from_service_id(pni));
         assert_eq!(
@@ -142,8 +142,8 @@ mod tests {
 
     #[test]
     fn rejects_ciphertexts_from_another_key() {
-        let key_pair = KeyPair::derive_from(&mut sho(b"one", &[]));
-        let other = KeyPair::derive_from(&mut sho(b"two", &[]));
+        let key_pair = KeyPair::derive(&mut sho(b"one", &[]));
+        let other = KeyPair::derive(&mut sho(b"two", &[]));
         let aci = ServiceId::from(Aci::from_uuid_bytes([9; 16]));
         let ciphertext = other.encrypt(&UidStruct::from_service_id(aci));
         assert_eq!(

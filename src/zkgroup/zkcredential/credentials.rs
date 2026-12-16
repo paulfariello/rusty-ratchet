@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
+use curve25519_dalek::traits::MultiscalarMul;
+use zeroize::Zeroize;
 
 use crate::zkgroup::sho::{ShoApi, ShoExt, ShoHmacSha256, ShoSha256};
 use crate::zkgroup::wire::{wire_struct, Reader, Wire};
@@ -111,6 +113,16 @@ wire_struct!(CredentialPrivateKey {
     y
 });
 
+impl Drop for CredentialPrivateKey {
+    fn drop(&mut self) {
+        self.w.zeroize();
+        self.wprime.zeroize();
+        self.x0.zeroize();
+        self.x1.zeroize();
+        self.y.zeroize();
+    }
+}
+
 impl CredentialPrivateKey {
     fn generate(randomness: [u8; RANDOMNESS_LEN]) -> Self {
         let mut sho =
@@ -132,9 +144,9 @@ impl CredentialPrivateKey {
     }
 
     /// In standard mode the slot-zero coefficient depends on the attribute count, so a credential
-    /// issued for N attributes cannot be presented as one with fewer.
-    pub fn y0(&self, legacy: bool, total_attr_count: usize) -> Scalar {
-        debug_assert!((2..=NUM_SUPPORTED_ATTRS).contains(&total_attr_count));
+    /// issued for N attributes cannot be presented as one with fewer. Callers keep
+    /// `total_attr_count` within `2..=NUM_SUPPORTED_ATTRS`.
+    pub(crate) fn y0(&self, legacy: bool, total_attr_count: usize) -> Scalar {
         if legacy || total_attr_count == 2 {
             return self.y[0];
         }
@@ -144,23 +156,28 @@ impl CredentialPrivateKey {
         sho.get_scalar()
     }
 
-    /// The MAC over attribute points `m`, with nonces drawn from `sho`.
+    /// The coefficient of each attribute point, slot zero included.
+    pub(crate) fn coefficients(&self, legacy: bool, total_attr_count: usize) -> Vec<Scalar> {
+        let mut coefficients = self.y[..total_attr_count].to_vec();
+        coefficients[0] = self.y0(legacy, total_attr_count);
+        coefficients
+    }
+
+    /// The MAC over `points` (slot zero first), with its nonces drawn from `sho`. Callers keep
+    /// the point count within `2..=NUM_SUPPORTED_ATTRS`.
     #[allow(non_snake_case)]
-    pub fn credential_core(
+    pub(crate) fn mac(
         &self,
-        m: &[RistrettoPoint],
-        total_attr_count: usize,
+        points: &[RistrettoPoint],
         legacy: bool,
         sho: &mut dyn ShoApi,
     ) -> Credential {
-        assert!(m.len() <= total_attr_count && total_attr_count <= NUM_SUPPORTED_ATTRS);
         let t = sho.get_scalar();
         let U = sho.get_point();
-        let y0 = self.y0(legacy, total_attr_count);
-        let mut V = self.W + (self.x0 + self.x1 * t) * U;
-        for (i, (y, point)) in self.y.iter().zip(m).enumerate() {
-            V += if i == 0 { y0 } else { *y } * point;
-        }
+        let coefficients = self.coefficients(legacy, points.len());
+        let V = self.W
+            + (self.x0 + self.x1 * t) * U
+            + RistrettoPoint::multiscalar_mul(&coefficients, points);
         Credential { t, U, V }
     }
 
@@ -177,7 +194,7 @@ impl CredentialPrivateKey {
     }
 }
 
-/// The issuer's public key: `I[n-2]` is the key for credentials over `n` attributes.
+/// The issuer's public key, with one `I` point per supported attribute count.
 #[allow(non_snake_case)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CredentialPublicKey {
@@ -188,9 +205,9 @@ pub struct CredentialPublicKey {
 wire_struct!(CredentialPublicKey { C_W, I });
 
 impl CredentialPublicKey {
-    #[allow(non_snake_case)]
-    pub fn I(&self, num_attrs: usize) -> RistrettoPoint {
-        self.I[num_attrs - 2]
+    /// The key for credentials over `attribute_points` points, slot zero included.
+    pub fn key_for(&self, attribute_points: usize) -> Option<RistrettoPoint> {
+        self.I.get(attribute_points.checked_sub(2)?).copied()
     }
 }
 
@@ -288,7 +305,15 @@ mod tests {
     fn modes_only_differ_beyond_two_attributes() {
         let legacy = CredentialKeyPair::<LegacyMode>::generate([7; RANDOMNESS_LEN]);
         let standard = CredentialKeyPair::<StandardMode>::generate([7; RANDOMNESS_LEN]);
-        assert_eq!(legacy.public_key().I(2), standard.public_key().I(2));
-        assert_ne!(legacy.public_key().I(3), standard.public_key().I(3));
+        assert_eq!(
+            legacy.public_key().key_for(2),
+            standard.public_key().key_for(2)
+        );
+        assert_ne!(
+            legacy.public_key().key_for(3),
+            standard.public_key().key_for(3)
+        );
+        assert_eq!(standard.public_key().key_for(1), None);
+        assert_eq!(standard.public_key().key_for(NUM_SUPPORTED_ATTRS + 1), None);
     }
 }

@@ -6,6 +6,8 @@ pub enum Error {
     Verification,
     /// Bytes are not a valid encoding of the named type.
     Deserialization(&'static str),
+    /// The caller described an impossible credential or proof (a programming error).
+    Usage(&'static str),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -15,6 +17,7 @@ impl fmt::Display for Error {
         match self {
             Self::Verification => write!(f, "zkgroup verification failed"),
             Self::Deserialization(what) => write!(f, "invalid serialized {what}"),
+            Self::Usage(why) => write!(f, "invalid zkgroup usage: {why}"),
         }
     }
 }
