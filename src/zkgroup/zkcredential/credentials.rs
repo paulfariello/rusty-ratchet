@@ -17,24 +17,26 @@ pub const NUM_SUPPORTED_ATTRS: usize = 7;
 
 /// How the public-attribute slot's coefficient is chosen. zkgroup's ServerSecretParams use
 /// [`LegacyMode`]; newer credential kinds use [`StandardMode`].
-pub trait CompatibilityMode: sealed::Mode {}
+pub trait CompatibilityMode: sealed::Sealed {
+    const LEGACY: bool;
+}
 
 pub enum StandardMode {}
 pub enum LegacyMode {}
 
 mod sealed {
-    pub trait Mode {
-        const LEGACY: bool;
-    }
-    impl Mode for super::StandardMode {
-        const LEGACY: bool = false;
-    }
-    impl Mode for super::LegacyMode {
-        const LEGACY: bool = true;
-    }
+    pub trait Sealed {}
+    impl Sealed for super::StandardMode {}
+    impl Sealed for super::LegacyMode {}
 }
 
-impl<T: sealed::Mode> CompatibilityMode for T {}
+impl CompatibilityMode for StandardMode {
+    const LEGACY: bool = false;
+}
+
+impl CompatibilityMode for LegacyMode {
+    const LEGACY: bool = true;
+}
 
 #[allow(non_snake_case)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

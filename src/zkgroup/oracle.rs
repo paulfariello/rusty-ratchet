@@ -376,3 +376,130 @@ fn server_public_params_and_signatures_match_zkgroup() {
         assert_eq!(::zkgroup::serialize(&theirs), ours.serialize());
     }
 }
+
+struct OracleDomain;
+
+impl super::zkcredential::attributes::Domain for OracleDomain {
+    type Attribute = [curve25519_dalek::ristretto::RistrettoPoint; 2];
+    const ID: &'static str = "OracleDomain";
+    fn generators() -> [curve25519_dalek::ristretto::RistrettoPoint; 2] {
+        super::zkcredential::attributes::derive_default_generator_points::<Self>()
+    }
+}
+
+impl ::zkcredential::attributes::Domain for OracleDomain {
+    type Attribute = [curve25519_dalek::ristretto::RistrettoPoint; 2];
+    const ID: &'static str = "OracleDomain";
+    fn G_a() -> [curve25519_dalek::ristretto::RistrettoPoint; 2] {
+        static STORAGE: std::sync::OnceLock<[curve25519_dalek::ristretto::RistrettoPoint; 2]> =
+            std::sync::OnceLock::new();
+        *::zkcredential::attributes::derive_default_generator_points::<Self>(&STORAGE)
+    }
+}
+
+fn random_point() -> curve25519_dalek::ristretto::RistrettoPoint {
+    random_scalar() * RISTRETTO_BASEPOINT_POINT
+}
+
+fn credential_flow_matches<OurMode, TheirMode>()
+where
+    OurMode: super::zkcredential::credentials::CompatibilityMode,
+    TheirMode: ::zkcredential::credentials::CompatibilityMode,
+{
+    use super::zkcredential::credentials::CredentialKeyPair;
+    use super::zkcredential::issuance::IssuanceProofBuilder;
+    use super::zkcredential::presentation::{PresentationProofBuilder, PresentationProofVerifier};
+
+    let server_randomness: [u8; 32] = rng().random();
+    let ours = CredentialKeyPair::<OurMode>::generate(server_randomness);
+    let theirs =
+        ::zkcredential::credentials::CredentialKeyPair::<TheirMode>::generate(server_randomness);
+    let public: u64 = rng().random();
+    let hidden = [random_point(), random_point()];
+    let revealed = random_point();
+    let message = random_bytes(rng().random_range(0..40));
+    let issue_randomness: [u8; 32] = rng().random();
+
+    let our_issued = IssuanceProofBuilder::with_authenticated_message(b"oracle", &message)
+        .add_public_attribute(&public)
+        .add_attribute(&hidden)
+        .add_attribute(&[revealed, revealed])
+        .issue(&ours, issue_randomness);
+    let their_issued = ::zkcredential::issuance::IssuanceProofBuilder::with_authenticated_message(
+        b"oracle", &message,
+    )
+    .add_public_attribute(&public)
+    .add_attribute(&hidden)
+    .add_attribute(&[revealed, revealed])
+    .issue(&theirs, issue_randomness);
+    assert_eq!(
+        super::wire::serialize(&our_issued),
+        ::zkgroup::serialize(&their_issued)
+    );
+    let credential = IssuanceProofBuilder::with_authenticated_message(b"oracle", &message)
+        .add_public_attribute(&public)
+        .add_attribute(&hidden)
+        .add_attribute(&[revealed, revealed])
+        .verify(ours.public_key(), our_issued)
+        .unwrap();
+
+    let our_key = super::zkcredential::attributes::KeyPair::<OracleDomain>::derive_from(
+        &mut super::sho::sho(b"oracle key", &rng().random::<[u8; 32]>()),
+    );
+    let their_key: ::zkcredential::attributes::KeyPair<OracleDomain> =
+        ::zkgroup::deserialize(&super::wire::serialize(&our_key)).unwrap();
+    let present_randomness: [u8; 32] = rng().random();
+    let proof = PresentationProofBuilder::with_authenticated_message(b"oracle", &message)
+        .add_attribute(&hidden, &our_key)
+        .add_revealed_attribute(&revealed)
+        .add_revealed_attribute(&revealed)
+        .present::<OurMode>(ours.public_key(), &credential, present_randomness);
+    let their_credential: ::zkcredential::credentials::Credential =
+        ::zkgroup::deserialize(&super::wire::serialize(&credential)).unwrap();
+    let their_presented =
+        ::zkcredential::presentation::PresentationProofBuilder::with_authenticated_message(
+            b"oracle", &message,
+        )
+        .add_attribute(&hidden, &their_key)
+        .add_revealed_attribute(&revealed)
+        .add_revealed_attribute(&revealed)
+        .present::<TheirMode>(theirs.public_key(), &their_credential, present_randomness);
+    assert_eq!(
+        super::wire::serialize(&proof),
+        ::zkgroup::serialize(&their_presented)
+    );
+    let ciphertext = our_key.encrypt(&hidden);
+    PresentationProofVerifier::with_authenticated_message(b"oracle", &message)
+        .add_public_attribute(&public)
+        .add_attribute(&ciphertext, &our_key.public_key)
+        .add_revealed_attribute(&revealed)
+        .add_revealed_attribute(&revealed)
+        .verify(&ours, &proof)
+        .unwrap();
+
+    let their_proof: ::zkcredential::presentation::PresentationProof =
+        ::zkgroup::deserialize(&super::wire::serialize(&proof)).unwrap();
+    let their_ciphertext: ::zkcredential::attributes::Ciphertext<OracleDomain> =
+        ::zkgroup::deserialize(&super::wire::serialize(&ciphertext)).unwrap();
+    let their_public_key: ::zkcredential::attributes::PublicKey<OracleDomain> =
+        ::zkgroup::deserialize(&super::wire::serialize(&our_key.public_key)).unwrap();
+    ::zkcredential::presentation::PresentationProofVerifier::with_authenticated_message(
+        b"oracle", &message,
+    )
+    .add_public_attribute(&public)
+    .add_attribute(&their_ciphertext, &their_public_key)
+    .add_revealed_attribute(&revealed)
+    .add_revealed_attribute(&revealed)
+    .verify(&theirs, &their_proof)
+    .unwrap();
+}
+
+#[test]
+fn zkcredential_issuance_and_presentation_match_libsignal() {
+    use super::zkcredential::credentials as ours;
+    use ::zkcredential::credentials as theirs;
+    for _ in 0..8 {
+        credential_flow_matches::<ours::StandardMode, theirs::StandardMode>();
+        credential_flow_matches::<ours::LegacyMode, theirs::LegacyMode>();
+    }
+}
