@@ -13,6 +13,7 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
 - `src/sender_keys/` — group messaging, feature `sender-keys` (ADR 0005).
 - `src/service_id.rs` — `Aci`/`Pni`/`ServiceId` with libsignal's binary encodings.
 - `src/zkgroup/` — `zkgroup` feature; layers and how to add credential kinds in `docs/zkgroup.md` (ADR 0008).
+  Auth and expiring profile key credentials and `ServerSecretParams`: ADR 0010.
   `src/zkgroup/oracle.rs` compares against libsignal v0.109.3 (`zkgroup`, `zkcredential`, `poksho`).
 - `src/interop/` — `#[cfg(test)]` oracle tests against libsignal v0.20 (cross conversations,
   golden fixtures in `src/fixtures/`, wire layout, hostile inputs, limits) and against a recent

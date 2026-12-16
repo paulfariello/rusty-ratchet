@@ -30,9 +30,9 @@ every type must reproduce that layout exactly.
   and Signal-Desktop) are embedded and exposed as `ServerPublicParams::production()` and
   `::staging()`.
 - Server-side pieces are included only where they are cheap and make test servers possible:
-  credential key generation, issuance, presentation verification. `ServerSecretParams`, the
-  generic and backup server params, and the legacy (pre-zkcredential) credential proofs are not
-  implemented yet.
+  credential key generation, issuance, presentation verification. The generic and backup server
+  params are not implemented yet; `ServerSecretParams` and the legacy credential proofs came
+  later (ADR 0010).
 - Method names drop libsignal's `get_` prefixes (`public_params()`, `commitment(aci)`,
   `version(aci)`); wire formats and domain-separation labels are unchanged.
 - Only the protocol is shared with libsignal: wire layouts, labels, and the order and names of
@@ -57,4 +57,4 @@ every type must reproduce that layout exactly.
 - A libsignal format change (a new version byte, a new credential kind) needs a matching change
   here; bumping the oracle tag surfaces it.
 - A test double of the Signal server needs `ServerSecretParams` to issue auth credentials
-  and endorsements; that is a follow-up.
+  and endorsements; ADR 0010 adds it, endorsements remain a follow-up.
