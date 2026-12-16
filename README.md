@@ -15,13 +15,16 @@ Implemented today:
 - Sealed sender (feature `sealed-sender`): server and sender certificates validated against
   caller-configured trust roots, v1 envelopes, v2 multi-recipient messages (encrypt, fan-out
   parsing, single-recipient decrypt)
+- Sender keys (feature `sender-keys`): distribution messages, signed group messages, records and a
+  `SenderKeyStore` trait
 
-Planned (see `docs/adr/`): PQXDH and SPQR, message v4, sender keys and zkgroup. Heavy optional
-parts sit behind the `zkgroup`, `sealed-sender` and `sender-keys` cargo features.
+Planned (see `docs/adr/`): PQXDH and SPQR, message v4 and zkgroup. Heavy optional parts sit behind
+the `zkgroup`, `sealed-sender` and `sender-keys` cargo features.
 
 ## Testing
 
 ```sh
+cargo test
 cargo test --all-features
 ```
 

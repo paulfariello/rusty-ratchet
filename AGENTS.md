@@ -9,10 +9,11 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
 - `src/lib.rs` — public API (re-exports only).
 - `src/{curve,identity,address,message,proto,ratchet,session,state,store,cipher,error,fingerprint}.rs` — protocol code.
 - `src/sealed_sender/` — feature `sealed-sender`: certificates, v1 and v2 envelopes (ADR 0004).
+- `src/sender_keys/` — group messaging, feature `sender-keys` (ADR 0005).
 - `src/interop/` — `#[cfg(test)]` oracle tests against libsignal v0.20 (cross conversations,
   golden fixtures in `src/fixtures/`, wire layout, hostile inputs, limits) and against a recent
   libsignal (`libsignal_protocol_recent`, ADR 0003) for newer primitives such as safety numbers
-  and sealed sender.
+  and sealed sender. Feature-gated code is tested with `cargo test --all-features`.
 
 ## Rules
 - TDD: write the failing test first. Every new primitive must pass a libsignal oracle test before merge.
