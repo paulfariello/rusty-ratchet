@@ -43,6 +43,9 @@ every type must reproduce that layout exactly.
   similarity to libsignal v0.109.3 (comments and tests removed) is now about 0.3 to 0.45 per
   zkcredential file, the longest shared runs being protocol constants (statement equations,
   labels).
+- Secret material (`GroupMasterKey`, the blob key, `ProfileKey`, encryption and credential
+  private keys, poksho secrets and nonces) is zeroized on drop and compared in constant time,
+  so those types are `Clone` but not `Copy`.
 - The oracle is libsignal `v0.109.3` (`zkgroup`, `zkcredential`, `poksho`, `libsignal-core`) as
   git dev-dependencies, next to the existing v0.20 `libsignal-protocol` oracle. Tests compare
   bytes with published libsignal vectors and with randomised oracle runs.

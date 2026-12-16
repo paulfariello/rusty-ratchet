@@ -281,7 +281,7 @@ fn profile_key_values_match_zkgroup() {
         let our_key = super::ProfileKey::create(key);
         let their_key = ::zkgroup::profiles::ProfileKey::create(key);
 
-        let our_ciphertext = ours.encrypt_profile_key(our_key, our_owner);
+        let our_ciphertext = ours.encrypt_profile_key(&our_key, our_owner);
         let their_ciphertext = theirs.encrypt_profile_key(their_key, their_owner);
         assert_eq!(
             our_ciphertext.serialize(),
@@ -290,7 +290,10 @@ fn profile_key_values_match_zkgroup() {
         let parsed =
             super::ProfileKeyCiphertext::deserialize(&::zkgroup::serialize(&their_ciphertext))
                 .unwrap();
-        assert_eq!(ours.decrypt_profile_key(parsed, our_owner), Ok(our_key));
+        assert_eq!(
+            ours.decrypt_profile_key(parsed, our_owner),
+            Ok(our_key.clone())
+        );
 
         assert_eq!(
             our_key.commitment(our_owner).serialize(),

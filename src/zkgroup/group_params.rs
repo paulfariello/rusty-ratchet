@@ -3,6 +3,8 @@
 
 use aes_gcm_siv::aead::Aead;
 use aes_gcm_siv::{Aes256GcmSiv, KeyInit};
+use subtle::ConstantTimeEq;
+use zeroize::Zeroize;
 
 use super::error::{Error, Result};
 use super::profile_key::ProfileKey;
@@ -21,10 +23,24 @@ const PADDING_LENGTH_LEN: usize = 4;
 
 pub type GroupIdentifier = [u8; GROUP_IDENTIFIER_LEN];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct GroupMasterKey {
     bytes: [u8; GROUP_MASTER_KEY_LEN],
 }
+
+impl Drop for GroupMasterKey {
+    fn drop(&mut self) {
+        self.bytes.zeroize();
+    }
+}
+
+impl PartialEq for GroupMasterKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes.ct_eq(&other.bytes).into()
+    }
+}
+
+impl Eq for GroupMasterKey {}
 
 wire_struct!(GroupMasterKey { bytes });
 
@@ -63,6 +79,12 @@ wire_struct!(GroupSecretParams {
     profile_key_enc_key_pair
 });
 public_bytes!(GroupSecretParams);
+
+impl Drop for GroupSecretParams {
+    fn drop(&mut self) {
+        self.blob_key.zeroize();
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupPublicParams {
@@ -138,7 +160,7 @@ impl GroupSecretParams {
     }
 
     pub fn master_key(&self) -> GroupMasterKey {
-        self.master_key
+        self.master_key.clone()
     }
 
     pub fn group_identifier(&self) -> GroupIdentifier {
@@ -167,7 +189,11 @@ impl GroupSecretParams {
         UidEncryptionDomain::decrypt(&self.uid_enc_key_pair, &ciphertext.ciphertext)
     }
 
-    pub fn encrypt_profile_key(&self, profile_key: ProfileKey, owner: Aci) -> ProfileKeyCiphertext {
+    pub fn encrypt_profile_key(
+        &self,
+        profile_key: &ProfileKey,
+        owner: Aci,
+    ) -> ProfileKeyCiphertext {
         let attribute = ProfileKeyStruct::new(profile_key.bytes, owner.uuid_bytes());
         ProfileKeyCiphertext {
             reserved: Reserved::default(),
@@ -367,7 +393,7 @@ mod tests {
             assert_eq!(group.decrypt_service_id(parsed), Ok(service_id));
         }
         let profile_key = ProfileKey::create(test_array_32(100));
-        let ciphertext = group.encrypt_profile_key(profile_key, aci);
+        let ciphertext = group.encrypt_profile_key(&profile_key, aci);
         assert_eq!(ciphertext.serialize().len(), 65);
         let parsed = ProfileKeyCiphertext::deserialize(&ciphertext.serialize()).unwrap();
         assert_eq!(group.decrypt_profile_key(parsed, aci), Ok(profile_key));

@@ -9,6 +9,7 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
 use curve25519_dalek::traits::MultiscalarMul;
+use zeroize::Zeroizing;
 
 use super::sho::{ShoApi, ShoExt, ShoHmacSha256};
 
@@ -203,7 +204,7 @@ impl Statement {
         message: &[u8],
         randomness: &[u8; 32],
     ) -> Result<Vec<u8>, PokshoError> {
-        let secrets = self.ordered_scalars(scalar_args)?;
+        let secrets = Zeroizing::new(self.ordered_scalars(scalar_args)?);
         let points = self.ordered_points(point_args)?;
         let transcript = self.transcript(&points);
 
@@ -211,23 +212,24 @@ impl Statement {
         // weak RNG cannot by itself leak the secrets through nonce reuse.
         let mut nonce_sho = transcript.clone();
         nonce_sho.absorb(randomness);
-        for secret in &secrets {
+        for secret in secrets.iter() {
             nonce_sho.absorb(secret.as_bytes());
         }
         nonce_sho.ratchet();
         nonce_sho.absorb_and_ratchet(message);
-        let nonces: Vec<Scalar> = nonce_sho
+        let nonces: Zeroizing<Vec<Scalar>> = nonce_sho
             .squeeze_and_ratchet(secrets.len() * 64)
             .as_chunks::<64>()
             .0
             .iter()
             .map(Scalar::from_bytes_mod_order_wide)
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
 
         let commitments = self.commitments(&nonces, &points, None);
         let challenge = Self::challenge(transcript, &commitments, message);
         let mut proof = challenge.to_bytes().to_vec();
-        for (nonce, secret) in nonces.iter().zip(&secrets) {
+        for (nonce, secret) in nonces.iter().zip(secrets.iter()) {
             proof.extend_from_slice((nonce + secret * challenge).as_bytes());
         }
 

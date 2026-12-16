@@ -2,6 +2,7 @@
 
 use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use subtle::ConstantTimeEq;
+use zeroize::Zeroize;
 
 use super::error::{Error, Result};
 use super::profile_key_commitment::{Commitment, CommitmentWithSecretNonce};
@@ -13,9 +14,15 @@ use crate::Aci;
 pub const ACCESS_KEY_LEN: usize = 16;
 pub const PROFILE_KEY_VERSION_LEN: usize = 32;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct ProfileKey {
     pub bytes: [u8; PROFILE_KEY_LEN],
+}
+
+impl Drop for ProfileKey {
+    fn drop(&mut self) {
+        self.bytes.zeroize();
+    }
 }
 
 impl PartialEq for ProfileKey {
