@@ -201,18 +201,30 @@ fn reencode(
 }
 
 fn parsers_agree_on_distribution(bytes: &[u8]) {
+    let ours = native::SenderKeyDistributionMessage::try_from(bytes).is_ok();
     assert_eq!(
-        native::SenderKeyDistributionMessage::try_from(bytes).is_ok(),
+        ours,
         oracle::SenderKeyDistributionMessage::try_from(bytes).is_ok(),
         "distribution parsers disagree on {bytes:02x?}"
+    );
+    assert_eq!(
+        ours,
+        recent::parses_distribution(bytes),
+        "recent distribution parser disagrees on {bytes:02x?}"
     );
 }
 
 fn parsers_agree_on_group_message(bytes: &[u8]) {
+    let ours = native::SenderKeyMessage::try_from(bytes).is_ok();
     assert_eq!(
-        native::SenderKeyMessage::try_from(bytes).is_ok(),
+        ours,
         oracle::SenderKeyMessage::try_from(bytes).is_ok(),
         "group message parsers disagree on {bytes:02x?}"
+    );
+    assert_eq!(
+        ours,
+        recent::parses_group_message(bytes),
+        "recent group message parser disagrees on {bytes:02x?}"
     );
 }
 

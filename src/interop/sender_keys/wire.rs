@@ -97,12 +97,28 @@ fn receiver_records_are_byte_identical_to_the_oracle() {
     let skdm = alice.distribute(GROUP);
     let mut native_bob = Native::new("bob@example.org", 2);
     let mut oracle_bob = Oracle::new("bob@example.org", 2);
+    let mut recent_bob = Recent::new("bob@example.org", 2);
     native_bob.accept(&alice.address(), &skdm).unwrap();
     oracle_bob.accept(&alice.address(), &skdm).unwrap();
-    assert_eq!(
-        native_bob.record(&alice.address(), GROUP),
-        oracle_bob.record(&alice.address(), GROUP)
-    );
+    recent_bob.accept(&alice.address(), &skdm).unwrap();
+    let record = native_bob.record(&alice.address(), GROUP);
+    assert_eq!(record, oracle_bob.record(&alice.address(), GROUP));
+    assert_eq!(record, recent_bob.record(&alice.address(), GROUP));
+}
+
+#[test]
+fn recent_release_verifies_our_signature_and_parses_our_messages() {
+    let (mut alice, _) = group::<Native, Native>();
+    let skdm = alice.distribute(GROUP);
+    assert!(recent::parses_distribution(&skdm));
+    let skm = alice.encrypt(GROUP, b"hello group");
+    let signing_key = *native::SenderKeyDistributionMessage::try_from(skdm.as_slice())
+        .unwrap()
+        .signing_key();
+    assert!(recent::verifies(&skm, &signing_key));
+    let mut tampered = skm.clone();
+    tampered[3] ^= 1;
+    assert!(!recent::verifies(&tampered, &signing_key));
 }
 
 fn alice_signing_key(alice: &mut Native) -> oracle::PublicKey {

@@ -27,7 +27,7 @@ fn advance_sender(member: &mut impl Member, iterations: u32) {
 /// One sender record cloned at several iterations, plus both receivers holding its distribution.
 struct Fixture {
     sender: Native,
-    receivers: (Native, Oracle),
+    receivers: (Native, Oracle, Recent),
 }
 
 impl Fixture {
@@ -36,11 +36,13 @@ impl Fixture {
         let skdm = sender.distribute(GROUP);
         let mut native_bob = Native::new("bob@example.org", 2);
         let mut oracle_bob = Oracle::new("bob@example.org", 2);
+        let mut recent_bob = Recent::new("bob@example.org", 2);
         native_bob.accept(&sender.address(), &skdm).unwrap();
         oracle_bob.accept(&sender.address(), &skdm).unwrap();
+        recent_bob.accept(&sender.address(), &skdm).unwrap();
         Self {
             sender,
-            receivers: (native_bob, oracle_bob),
+            receivers: (native_bob, oracle_bob, recent_bob),
         }
     }
 
@@ -56,14 +58,16 @@ impl Fixture {
         let from = self.sender.address();
         let by_native = self.receivers.0.decrypt(&from, skm);
         let by_oracle = self.receivers.1.decrypt(&from, skm);
+        let by_recent = self.receivers.2.decrypt(&from, skm);
         assert_eq!(by_native.is_ok(), by_oracle.is_ok());
-        if let (Ok(ours), Ok(theirs)) = (&by_native, &by_oracle) {
+        assert_eq!(by_native.is_ok(), by_recent.is_ok());
+        if let (Ok(ours), Ok(theirs), Ok(recent)) = (&by_native, &by_oracle, &by_recent) {
             assert_eq!(ours, theirs);
+            assert_eq!(ours, recent);
         }
-        assert_eq!(
-            self.receivers.0.record(&from, GROUP),
-            self.receivers.1.record(&from, GROUP)
-        );
+        let record = self.receivers.0.record(&from, GROUP);
+        assert_eq!(record, self.receivers.1.record(&from, GROUP));
+        assert_eq!(record, self.receivers.2.record(&from, GROUP));
         by_oracle.is_ok()
     }
 }
@@ -107,6 +111,7 @@ fn second_jump_keeps_the_newest_skipped_keys_like_the_oracle() {
 fn states_are_capped_at_five_like_the_oracle() {
     let mut native_bob = Native::new("bob@example.org", 2);
     let mut oracle_bob = Oracle::new("bob@example.org", 2);
+    let mut recent_bob = Recent::new("bob@example.org", 2);
     let mut in_flight = Vec::new();
     let mut from = None;
     for _ in 0..7 {
@@ -114,6 +119,7 @@ fn states_are_capped_at_five_like_the_oracle() {
         let skdm = alice.distribute(GROUP);
         native_bob.accept(&alice.address(), &skdm).unwrap();
         oracle_bob.accept(&alice.address(), &skdm).unwrap();
+        recent_bob.accept(&alice.address(), &skdm).unwrap();
         in_flight.push(alice.encrypt(GROUP, b"in flight"));
         from = Some(alice.address());
     }
@@ -123,12 +129,12 @@ fn states_are_capped_at_five_like_the_oracle() {
         .map(|skm| {
             let ours = native_bob.decrypt(&from, skm).is_ok();
             assert_eq!(ours, oracle_bob.decrypt(&from, skm).is_ok());
+            assert_eq!(ours, recent_bob.decrypt(&from, skm).is_ok());
             ours
         })
         .collect();
     assert_eq!(outcomes, [false, false, true, true, true, true, true]);
-    assert_eq!(
-        native_bob.record(&from, GROUP),
-        oracle_bob.record(&from, GROUP)
-    );
+    let record = native_bob.record(&from, GROUP);
+    assert_eq!(record, oracle_bob.record(&from, GROUP));
+    assert_eq!(record, recent_bob.record(&from, GROUP));
 }

@@ -1,6 +1,7 @@
-//! Sender keys checked against libsignal: every scenario runs with each pairing
-//! of sender and receiver implementations, and randomised deliveries must give
-//! the same outcomes and byte-identical records in both receivers.
+//! Sender keys checked against libsignal v0.20 and a recent release: every
+//! scenario runs with each pairing of sender and receiver implementations, and
+//! randomised deliveries must give the same outcomes and byte-identical records
+//! in every receiver.
 
 use std::collections::HashMap;
 use std::convert::TryFrom;
@@ -20,7 +21,10 @@ use crate as native;
 mod golden;
 mod hostile;
 mod limits;
+mod recent;
 mod wire;
+
+use recent::Recent;
 
 type Dist = [u8; 16];
 
@@ -373,9 +377,11 @@ fn receivers_agree_on_random_delivery<S: Member>() {
     let from = alice.address();
     let mut native_bob = Native::new("bob@example.org", 2);
     let mut oracle_bob = Oracle::new("bob@example.org", 2);
+    let mut recent_bob = Recent::new("bob@example.org", 2);
     let mut skdm = alice.distribute(GROUP);
     native_bob.accept(&from, &skdm).unwrap();
     oracle_bob.accept(&from, &skdm).unwrap();
+    recent_bob.accept(&from, &skdm).unwrap();
 
     let mut pending: Vec<Vec<u8>> = Vec::new();
     let mut delivered: Vec<Vec<u8>> = Vec::new();
@@ -386,10 +392,12 @@ fn receivers_agree_on_random_delivery<S: Member>() {
                 skdm = alice.distribute(GROUP);
                 native_bob.accept(&from, &skdm).unwrap();
                 oracle_bob.accept(&from, &skdm).unwrap();
+                recent_bob.accept(&from, &skdm).unwrap();
             }
             1 => {
                 native_bob.accept(&from, &skdm).unwrap();
                 oracle_bob.accept(&from, &skdm).unwrap();
+                recent_bob.accept(&from, &skdm).unwrap();
             }
             2..=9 => {
                 for _ in 0..rng.random_range(1..6) {
@@ -404,9 +412,12 @@ fn receivers_agree_on_random_delivery<S: Member>() {
                 let skm = pending.swap_remove(rng.random_range(0..pending.len()));
                 let by_native = native_bob.decrypt(&from, &skm);
                 let by_oracle = oracle_bob.decrypt(&from, &skm);
+                let by_recent = recent_bob.decrypt(&from, &skm);
                 assert_eq!(by_native.is_ok(), by_oracle.is_ok(), "round {round}");
-                if let (Ok(ours), Ok(theirs)) = (&by_native, &by_oracle) {
+                assert_eq!(by_native.is_ok(), by_recent.is_ok(), "round {round}");
+                if let (Ok(ours), Ok(theirs), Ok(recent)) = (&by_native, &by_oracle, &by_recent) {
                     assert_eq!(ours, theirs);
+                    assert_eq!(ours, recent);
                 }
                 delivered.push(skm);
             }
@@ -416,6 +427,11 @@ fn receivers_agree_on_random_delivery<S: Member>() {
             native_bob.record(&from, GROUP),
             oracle_bob.record(&from, GROUP),
             "records diverged at round {round}"
+        );
+        assert_eq!(
+            native_bob.record(&from, GROUP),
+            recent_bob.record(&from, GROUP),
+            "records diverged from the recent release at round {round}"
         );
     }
 }
@@ -440,6 +456,14 @@ macro_rules! pairings {
             fn oracle_to_oracle() {
                 super::$scenario::<Oracle, Oracle>();
             }
+            #[test]
+            fn native_to_recent() {
+                super::$scenario::<Native, Recent>();
+            }
+            #[test]
+            fn recent_to_native() {
+                super::$scenario::<Recent, Native>();
+            }
         }
     };
 }
@@ -461,5 +485,9 @@ mod receivers_agree_on_random_delivery {
     #[test]
     fn oracle_sender() {
         super::receivers_agree_on_random_delivery::<Oracle>();
+    }
+    #[test]
+    fn recent_sender() {
+        super::receivers_agree_on_random_delivery::<Recent>();
     }
 }
