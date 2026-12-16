@@ -57,23 +57,23 @@ struct Snapshot {
     identities: Vec<(String, u32, Vec<u8>)>,
 }
 
-trait Party: Sized {
+/// What a conversation needs from either side, whatever the protocol version.
+trait Peer {
+    fn address(&self) -> Address;
+    fn encrypt(&mut self, remote: &Address, plaintext: &[u8]) -> Msg;
+    fn decrypt(&mut self, remote: &Address, msg: &Msg) -> std::result::Result<Vec<u8>, String>;
+}
+
+trait Party: Peer + Sized {
     fn generate(name: &str, device: u32) -> Self;
     fn from_snapshot(snapshot: &Snapshot) -> Self;
     fn snapshot(&self, remotes: &[Address]) -> Snapshot;
-    fn name(&self) -> &str;
-    fn device(&self) -> u32;
-    fn address(&self) -> Address {
-        (self.name().to_string(), self.device())
-    }
     fn bundle(&self) -> Bundle;
     fn start_session(
         &mut self,
         remote: &Address,
         bundle: &Bundle,
     ) -> std::result::Result<(), String>;
-    fn encrypt(&mut self, remote: &Address, plaintext: &[u8]) -> Msg;
-    fn decrypt(&mut self, remote: &Address, msg: &Msg) -> std::result::Result<Vec<u8>, String>;
     fn has_pre_key(&self, id: u32) -> bool;
 }
 
@@ -202,6 +202,29 @@ impl Native {
     }
 }
 
+impl Peer for Native {
+    fn address(&self) -> Address {
+        (self.name.clone(), self.device)
+    }
+
+    fn encrypt(&mut self, remote: &Address, plaintext: &[u8]) -> Msg {
+        let message = native::message_encrypt(plaintext, &native_addr(remote), &mut self.store)
+            .expect("native encrypt");
+        Msg {
+            prekey: message.is_prekey(),
+            bytes: message.serialized().to_vec(),
+        }
+    }
+
+    fn decrypt(&mut self, remote: &Address, msg: &Msg) -> std::result::Result<Vec<u8>, String> {
+        let message =
+            native::CiphertextMessage::parse(msg.prekey, &msg.bytes).map_err(|e| e.to_string())?;
+        native::message_decrypt(&message, &native_addr(remote), &mut self.store, &mut rng())
+            .map(|(plaintext, _)| plaintext)
+            .map_err(|e| e.to_string())
+    }
+}
+
 impl Party for Native {
     fn generate(name: &str, device: u32) -> Self {
         let mut rng = rng();
@@ -294,14 +317,6 @@ impl Party for Native {
         snapshot
     }
 
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn device(&self) -> u32 {
-        self.device
-    }
-
     fn bundle(&self) -> Bundle {
         self.bundle_for_pre_key(1)
     }
@@ -320,23 +335,6 @@ impl Party for Native {
             .map_err(|e| e.to_string())
     }
 
-    fn encrypt(&mut self, remote: &Address, plaintext: &[u8]) -> Msg {
-        let message = native::message_encrypt(plaintext, &native_addr(remote), &mut self.store)
-            .expect("native encrypt");
-        Msg {
-            prekey: message.is_prekey(),
-            bytes: message.serialized().to_vec(),
-        }
-    }
-
-    fn decrypt(&mut self, remote: &Address, msg: &Msg) -> std::result::Result<Vec<u8>, String> {
-        let message =
-            native::CiphertextMessage::parse(msg.prekey, &msg.bytes).map_err(|e| e.to_string())?;
-        native::message_decrypt(&message, &native_addr(remote), &mut self.store, &mut rng())
-            .map(|(plaintext, _)| plaintext)
-            .map_err(|e| e.to_string())
-    }
-
     fn has_pre_key(&self, id: u32) -> bool {
         self.store.pre_keys.contains_key(&id)
     }
@@ -352,6 +350,58 @@ struct Oracle {
 
 fn oracle_addr(remote: &Address) -> oracle::ProtocolAddress {
     oracle::ProtocolAddress::new(remote.0.to_string(), remote.1.into())
+}
+
+impl Peer for Oracle {
+    fn address(&self) -> Address {
+        (self.name.clone(), self.device)
+    }
+
+    fn encrypt(&mut self, remote: &Address, plaintext: &[u8]) -> Msg {
+        let message = block_on(oracle::message_encrypt(
+            plaintext,
+            &oracle_addr(remote),
+            &mut self.store.session_store,
+            &mut self.store.identity_store,
+            None,
+        ))
+        .expect("oracle encrypt");
+        match message {
+            oracle::CiphertextMessage::PreKeySignalMessage(m) => Msg {
+                prekey: true,
+                bytes: m.serialized().to_vec(),
+            },
+            oracle::CiphertextMessage::SignalMessage(m) => Msg {
+                prekey: false,
+                bytes: m.serialized().to_vec(),
+            },
+            _ => unreachable!(),
+        }
+    }
+
+    fn decrypt(&mut self, remote: &Address, msg: &Msg) -> std::result::Result<Vec<u8>, String> {
+        let message = if msg.prekey {
+            oracle::CiphertextMessage::PreKeySignalMessage(
+                oracle::PreKeySignalMessage::try_from(msg.bytes.as_slice())
+                    .map_err(|e| e.to_string())?,
+            )
+        } else {
+            oracle::CiphertextMessage::SignalMessage(
+                oracle::SignalMessage::try_from(msg.bytes.as_slice()).map_err(|e| e.to_string())?,
+            )
+        };
+        block_on(oracle::message_decrypt(
+            &message,
+            &oracle_addr(remote),
+            &mut self.store.session_store,
+            &mut self.store.identity_store,
+            &mut self.store.pre_key_store,
+            &mut self.store.signed_pre_key_store,
+            &mut oracle_rng(),
+            None,
+        ))
+        .map_err(|e| e.to_string())
+    }
 }
 
 impl Party for Oracle {
@@ -470,14 +520,6 @@ impl Party for Oracle {
         snapshot
     }
 
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn device(&self) -> u32 {
-        self.device
-    }
-
     fn bundle(&self) -> Bundle {
         use oracle::{PreKeyStore as _, SignedPreKeyStore as _};
         let spk = block_on(self.store.get_signed_pre_key(1.into(), None)).unwrap();
@@ -512,52 +554,6 @@ impl Party for Oracle {
             &mut self.store.session_store,
             &mut self.store.identity_store,
             &bundle,
-            &mut oracle_rng(),
-            None,
-        ))
-        .map_err(|e| e.to_string())
-    }
-
-    fn encrypt(&mut self, remote: &Address, plaintext: &[u8]) -> Msg {
-        let message = block_on(oracle::message_encrypt(
-            plaintext,
-            &oracle_addr(remote),
-            &mut self.store.session_store,
-            &mut self.store.identity_store,
-            None,
-        ))
-        .expect("oracle encrypt");
-        match message {
-            oracle::CiphertextMessage::PreKeySignalMessage(m) => Msg {
-                prekey: true,
-                bytes: m.serialized().to_vec(),
-            },
-            oracle::CiphertextMessage::SignalMessage(m) => Msg {
-                prekey: false,
-                bytes: m.serialized().to_vec(),
-            },
-            _ => unreachable!(),
-        }
-    }
-
-    fn decrypt(&mut self, remote: &Address, msg: &Msg) -> std::result::Result<Vec<u8>, String> {
-        let message = if msg.prekey {
-            oracle::CiphertextMessage::PreKeySignalMessage(
-                oracle::PreKeySignalMessage::try_from(msg.bytes.as_slice())
-                    .map_err(|e| e.to_string())?,
-            )
-        } else {
-            oracle::CiphertextMessage::SignalMessage(
-                oracle::SignalMessage::try_from(msg.bytes.as_slice()).map_err(|e| e.to_string())?,
-            )
-        };
-        block_on(oracle::message_decrypt(
-            &message,
-            &oracle_addr(remote),
-            &mut self.store.session_store,
-            &mut self.store.identity_store,
-            &mut self.store.pre_key_store,
-            &mut self.store.signed_pre_key_store,
             &mut oracle_rng(),
             None,
         ))
@@ -631,6 +627,11 @@ fn prekey_messages_delivered_out_of_order<A: Party, B: Party>() {
 
 fn long_conversation_with_shuffled_delivery<A: Party, B: Party>() {
     let (mut alice, mut bob) = connected::<A, B>();
+    shuffled_conversation(&mut alice, &mut bob);
+}
+
+/// Random bursts in both directions, shuffled, some held back past later ratchet steps.
+fn shuffled_conversation<A: Peer, B: Peer>(alice: &mut A, bob: &mut B) {
     let mut rng = rng();
 
     let mut held_for_bob: Vec<(Msg, Vec<u8>)> = Vec::new();

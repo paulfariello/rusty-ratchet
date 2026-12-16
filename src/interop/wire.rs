@@ -141,13 +141,13 @@ fn key_records_roundtrip_their_fields() {
 fn registration_ids_are_stored_as_libsignal_does<A: Party, B: Party>() {
     let (mut alice, mut bob) = connected::<A, B>();
     let initiator = stored_session(&alice, &bob);
-    assert_eq!(initiator.local_registration_id, alice.device());
+    assert_eq!(initiator.local_registration_id, alice.address().1);
     assert_eq!(initiator.remote_registration_id, 0);
 
     send(&mut alice, &mut bob, b"hello");
     let responder = stored_session(&bob, &alice);
-    assert_eq!(responder.local_registration_id, bob.device());
-    assert_eq!(responder.remote_registration_id, alice.device());
+    assert_eq!(responder.local_registration_id, bob.address().1);
+    assert_eq!(responder.remote_registration_id, alice.address().1);
 }
 
 #[test]
