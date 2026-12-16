@@ -20,6 +20,8 @@ mod sender_keys;
 mod session;
 mod state;
 mod store;
+#[cfg(feature = "zkgroup")]
+pub mod zkgroup;
 
 pub use address::{DeviceId, KyberPreKeyId, PreKeyId, ProtocolAddress, SignedPreKeyId};
 pub use cipher::{
