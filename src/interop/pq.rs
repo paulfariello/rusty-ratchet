@@ -6,7 +6,7 @@
 //! post-quantum ratchet". The pre key message it receives is parsed, agreed
 //! (PQXDH) and decrypted by libsignal, but the session is built with its public
 //! PQXDH initializer instead of `message_decrypt_prekey`, whose SPQR check would
-//! refuse it. See ADR 0006 and 0010.
+//! refuse it. See ADR 0006 and 0011.
 
 use std::collections::HashSet;
 use std::time::SystemTime;

@@ -1,4 +1,4 @@
-# 0010. SPQR is written natively, required on every v4 session and checked byte for byte
+# 0011. SPQR is written natively, required on every v4 session and checked byte for byte
 
 - Status: proposed
 - Date: 2026-12-16
