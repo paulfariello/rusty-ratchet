@@ -1926,6 +1926,7 @@ dependencies = [
  "rand 0.9.5",
  "sha2 0.11.1",
  "subtle",
+ "uuid",
  "zeroize",
 ]
 

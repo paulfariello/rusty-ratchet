@@ -21,6 +21,8 @@ mod hostile;
 mod limits;
 #[cfg(feature = "sealed-sender")]
 mod sealed_sender;
+#[cfg(feature = "sender-keys")]
+mod sender_keys;
 mod wire;
 
 type Address = (String, u32);

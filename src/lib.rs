@@ -1,5 +1,6 @@
 //! Signal protocol cryptography: identity keys, X3DH, Double Ratchet, Signal v3 messages and
-//! safety numbers, plus sealed sender behind the `sealed-sender` feature.
+//! safety numbers, plus sealed sender and sender keys behind the `sealed-sender` and `sender-keys`
+//! features.
 
 mod address;
 mod cipher;
@@ -12,6 +13,8 @@ mod proto;
 mod ratchet;
 #[cfg(feature = "sealed-sender")]
 pub mod sealed_sender;
+#[cfg(feature = "sender-keys")]
+mod sender_keys;
 mod session;
 mod state;
 mod store;
@@ -29,6 +32,13 @@ pub use message::CiphertextMessage;
 pub use session::process_prekey_bundle;
 pub use state::{PreKeyBundle, PreKeyRecord, SessionRecord, SignedPreKeyRecord};
 pub use store::CryptoStore;
+
+#[cfg(feature = "sender-keys")]
+pub use sender_keys::{
+    create_sender_key_distribution_message, group_decrypt, group_encrypt,
+    process_sender_key_distribution_message, DistributionId, SenderKeyDistributionMessage,
+    SenderKeyMessage, SenderKeyRecord, SenderKeyStore,
+};
 
 #[cfg(test)]
 mod interop;

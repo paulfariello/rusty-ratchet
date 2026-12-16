@@ -152,3 +152,79 @@ pub struct CombinedFingerprints {
     #[prost(message, optional, tag = "3")]
     pub remote_fingerprint: Option<LogicalFingerprint>,
 }
+
+#[cfg(feature = "sender-keys")]
+pub use sender_keys::*;
+
+#[cfg(feature = "sender-keys")]
+mod sender_keys {
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct SenderKeyMessageStructure {
+        #[prost(bytes = "vec", optional, tag = "1")]
+        pub distribution_uuid: Option<Vec<u8>>,
+        #[prost(uint32, optional, tag = "2")]
+        pub chain_id: Option<u32>,
+        #[prost(uint32, optional, tag = "3")]
+        pub iteration: Option<u32>,
+        #[prost(bytes = "vec", optional, tag = "4")]
+        pub ciphertext: Option<Vec<u8>>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct SenderKeyDistributionMessageStructure {
+        #[prost(bytes = "vec", optional, tag = "1")]
+        pub distribution_uuid: Option<Vec<u8>>,
+        #[prost(uint32, optional, tag = "2")]
+        pub chain_id: Option<u32>,
+        #[prost(uint32, optional, tag = "3")]
+        pub iteration: Option<u32>,
+        #[prost(bytes = "vec", optional, tag = "4")]
+        pub chain_key: Option<Vec<u8>>,
+        #[prost(bytes = "vec", optional, tag = "5")]
+        pub signing_key: Option<Vec<u8>>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct SenderKeyStateStructure {
+        #[prost(uint32, tag = "5")]
+        pub message_version: u32,
+        #[prost(uint32, tag = "1")]
+        pub chain_id: u32,
+        #[prost(message, optional, tag = "2")]
+        pub sender_chain_key: Option<SenderChainKey>,
+        #[prost(message, optional, tag = "3")]
+        pub sender_signing_key: Option<SenderSigningKey>,
+        #[prost(message, repeated, tag = "4")]
+        pub sender_message_keys: Vec<SenderMessageKey>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct SenderChainKey {
+        #[prost(uint32, tag = "1")]
+        pub iteration: u32,
+        #[prost(bytes = "vec", tag = "2")]
+        pub seed: Vec<u8>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct SenderMessageKey {
+        #[prost(uint32, tag = "1")]
+        pub iteration: u32,
+        #[prost(bytes = "vec", tag = "2")]
+        pub seed: Vec<u8>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct SenderSigningKey {
+        #[prost(bytes = "vec", tag = "1")]
+        pub public: Vec<u8>,
+        #[prost(bytes = "vec", tag = "2")]
+        pub private: Vec<u8>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct SenderKeyRecordStructure {
+        #[prost(message, repeated, tag = "1")]
+        pub sender_key_states: Vec<SenderKeyStateStructure>,
+    }
+}
