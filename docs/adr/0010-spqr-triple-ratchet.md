@@ -35,7 +35,11 @@ so neither can be a runtime dependency.
 - Chain parameters are libsignal's defaults (25 000 jump, 2 000 out of order keys) for every
   session. libsignal lifts the jump limit for sessions with the account's own other devices; we
   keep it, as the Double Ratchet here keeps its own 25 000 limit too and an unbounded jump is an
-  unauthenticated CPU cost.
+  unauthenticated CPU cost. A stored state with a larger limit is refused, so a self-session record
+  written by libsignal cannot be carried over.
+- Stored states are validated more strictly than libsignal does (decoder lengths per state, key
+  lengths, epoch count, held points); the encapsulation state's error terms must be in range, in
+  either byte order, as libsignal also requires (cryspen/libcrux#1275).
 - `message_encrypt_with_policy` takes a CSPRNG (SPQR samples ML-KEM keys and encapsulations while
   sending). `message_encrypt` keeps its signature and uses the thread RNG, which v3 never draws on.
 - Tests: `src/spqr/tests.rs` feeds identical states, messages and random bytes to our
