@@ -23,6 +23,7 @@ mod kem;
 mod limits;
 mod pq;
 mod pq_hostile;
+mod retry;
 #[cfg(feature = "sealed-sender")]
 mod sealed_sender;
 #[cfg(feature = "sender-keys")]

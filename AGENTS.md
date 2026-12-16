@@ -13,6 +13,7 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
   checks it byte for byte against Signal's `spqr` crate.
 - `src/sealed_sender/` — feature `sealed-sender`: certificates, v1 and v2 envelopes (ADR 0004).
 - `src/sender_keys/` — group messaging, feature `sender-keys` (ADR 0005).
+- `src/decryption_error.rs` — retry requests: `DecryptionErrorMessage`, `PlaintextContent` (ADR 0012).
 - `src/service_id.rs` — `Aci`/`Pni`/`ServiceId` with libsignal's binary encodings.
 - `src/zkgroup/` — `zkgroup` feature; layers and how to add credential kinds in `docs/zkgroup.md` (ADR 0008).
   Auth and expiring profile key credentials and `ServerSecretParams`: ADR 0010.
@@ -20,7 +21,8 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
 - `src/interop/` — `#[cfg(test)]` oracle tests against libsignal v0.20 (cross conversations,
   golden fixtures in `src/fixtures/`, wire layout, hostile inputs, limits) and against a recent
   libsignal (`libsignal_protocol_recent`, ADR 0003) for newer primitives such as safety numbers,
-  sealed sender, PQXDH and SPQR (`pq.rs`, `pq_hostile.rs`, `kem.rs`; ADR 0006, 0011).
+  sealed sender, PQXDH, SPQR and retry requests (`pq.rs`, `pq_hostile.rs`, `kem.rs`, `retry.rs`;
+  ADR 0006, 0011, 0012).
   Feature-gated code is tested with `cargo test --all-features`.
 
 ## Rules

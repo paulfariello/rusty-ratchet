@@ -1,10 +1,11 @@
 //! Signal protocol cryptography: identity keys, X3DH and PQXDH, Double Ratchet and SPQR,
-//! Signal v3 and v4 messages and safety numbers, plus sealed sender and sender keys behind the
-//! `sealed-sender` and `sender-keys` features.
+//! Signal v3 and v4 messages, retry requests and safety numbers, plus sealed sender and sender
+//! keys behind the `sealed-sender` and `sender-keys` features.
 
 mod address;
 mod cipher;
 mod curve;
+mod decryption_error;
 mod error;
 mod fingerprint;
 mod identity;
@@ -31,6 +32,7 @@ pub use cipher::{
     message_encrypt_with_rng, Decrypted,
 };
 pub use curve::{KeyPair, PrivateKey, PublicKey};
+pub use decryption_error::{CiphertextMessageType, DecryptionErrorMessage, PlaintextContent};
 pub use error::{Error, Result};
 pub use fingerprint::{
     DisplayableFingerprint, Fingerprint, ScannableFingerprint, SAFETY_NUMBER_ITERATIONS,

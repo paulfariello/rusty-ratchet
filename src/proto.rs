@@ -175,6 +175,23 @@ pub struct CombinedFingerprints {
     pub remote_fingerprint: Option<LogicalFingerprint>,
 }
 
+/// Signal's service `Content`, reduced to the one field plaintext content may carry.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PlaintextContentStructure {
+    #[prost(bytes = "vec", optional, tag = "8")]
+    pub decryption_error_message: Option<Vec<u8>>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct DecryptionErrorMessageStructure {
+    #[prost(bytes = "vec", optional, tag = "1")]
+    pub ratchet_key: Option<Vec<u8>>,
+    #[prost(uint64, optional, tag = "2")]
+    pub timestamp: Option<u64>,
+    #[prost(uint32, optional, tag = "3")]
+    pub device_id: Option<u32>,
+}
+
 #[cfg(feature = "sender-keys")]
 pub use sender_keys::*;
 
