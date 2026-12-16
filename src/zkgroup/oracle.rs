@@ -354,3 +354,25 @@ fn credential_public_keys_match_zkcredential() {
         );
     }
 }
+
+#[test]
+fn server_public_params_and_signatures_match_zkgroup() {
+    for _ in 0..8 {
+        let secret = ::zkgroup::ServerSecretParams::generate(rng().random());
+        let bytes = ::zkgroup::serialize(&secret.get_public_params());
+        let ours = super::ServerPublicParams::deserialize(&bytes).unwrap();
+        assert_eq!(ours.serialize(), bytes);
+        let message = random_bytes(rng().random_range(0..200));
+        let signature = secret.sign(rng().random(), &message);
+        assert_eq!(ours.verify_signature(&message, &signature), Ok(()));
+        assert!(ours.verify_signature(&random_bytes(8), &signature).is_err());
+    }
+    for ours in [
+        super::ServerPublicParams::production(),
+        super::ServerPublicParams::staging(),
+    ] {
+        let theirs: ::zkgroup::ServerPublicParams =
+            ::zkgroup::deserialize(&ours.serialize()).unwrap();
+        assert_eq!(::zkgroup::serialize(&theirs), ours.serialize());
+    }
+}

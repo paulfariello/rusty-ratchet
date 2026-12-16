@@ -6,6 +6,7 @@ pub mod poksho;
 pub mod profile_key;
 pub mod profile_key_commitment;
 pub mod profile_key_encryption;
+pub mod server_params;
 pub mod sho;
 pub mod uid_encryption;
 mod wire;
@@ -17,6 +18,7 @@ pub use group_params::{
     UuidCiphertext,
 };
 pub use profile_key::{ProfileKey, ProfileKeyCommitment, ProfileKeyVersion};
+pub use server_params::ServerPublicParams;
 
 #[cfg(test)]
 mod oracle;
