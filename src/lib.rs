@@ -31,7 +31,7 @@ pub use cipher::{
     message_encrypt_with_rng, Decrypted,
 };
 pub use curve::{KeyPair, PrivateKey, PublicKey};
-pub use error::Result;
+pub use error::{Error, Result};
 pub use fingerprint::{
     DisplayableFingerprint, Fingerprint, ScannableFingerprint, SAFETY_NUMBER_ITERATIONS,
     SAFETY_NUMBER_VERSION,

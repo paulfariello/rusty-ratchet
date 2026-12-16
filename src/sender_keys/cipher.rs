@@ -11,7 +11,10 @@ use super::store::SenderKeyStore;
 use super::DistributionId;
 
 fn no_sender_key(sender: &ProtocolAddress, distribution_id: DistributionId) -> Error {
-    Error::SessionNotFound(format!("sender key {sender} {distribution_id}"))
+    Error::NoSenderKeyState {
+        sender: sender.to_string(),
+        distribution_id,
+    }
 }
 
 /// Creates our own chain for `distribution_id` on first use; later calls describe

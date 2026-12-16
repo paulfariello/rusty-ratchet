@@ -28,7 +28,7 @@ fn ratchet_key_of(msg: &Msg) -> native::PublicKey {
 }
 
 /// A message no session can authenticate: the MAC key is unknown to the sender too.
-fn forged(ratchet_key: native::PublicKey, counter: u32) -> Msg {
+pub(super) fn forged(ratchet_key: native::PublicKey, counter: u32) -> Msg {
     let identity = native::IdentityKey::decode(&mallory_bundle().identity).unwrap();
     let message = RatchetMessage::new(
         3,

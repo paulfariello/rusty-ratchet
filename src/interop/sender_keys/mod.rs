@@ -18,6 +18,7 @@ use super::super::sender_keys::SenderKeyStore;
 use super::{native_addr, oracle_addr, Address};
 use crate as native;
 
+mod errors;
 mod golden;
 mod hostile;
 mod limits;

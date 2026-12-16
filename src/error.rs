@@ -1,8 +1,11 @@
 use std::fmt;
 
 use super::policy::ProtocolPolicy;
+#[cfg(feature = "sender-keys")]
+use super::sender_keys::DistributionId;
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     InvalidKey(&'static str),
     InvalidMessage(&'static str),
@@ -17,7 +20,15 @@ pub enum Error {
         chain_index: u32,
         counter: u32,
     },
+    /// No session record, or one without a current state, for this address.
     SessionNotFound(String),
+    /// The address has sessions, but none of their ratchets could authenticate the message.
+    NoMatchingSession(String),
+    #[cfg(feature = "sender-keys")]
+    NoSenderKeyState {
+        sender: String,
+        distribution_id: DistributionId,
+    },
     UntrustedIdentity(String),
     PolicyViolation {
         policy: ProtocolPolicy,
@@ -37,6 +48,24 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    /// The pairwise failures Signal clients answer with a retry request and a session reset.
+    pub fn is_missing_session(&self) -> bool {
+        matches!(self, Self::SessionNotFound(_) | Self::NoMatchingSession(_))
+    }
+
+    /// The distribution a group message could not be decrypted for, for lack of its sender key.
+    #[cfg(feature = "sender-keys")]
+    pub fn missing_sender_key(&self) -> Option<DistributionId> {
+        match self {
+            Self::NoSenderKeyState {
+                distribution_id, ..
+            } => Some(*distribution_id),
+            _ => None,
+        }
+    }
+}
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -61,6 +90,14 @@ impl fmt::Display for Error {
                 "message counter {counter} too far ahead of chain index {chain_index}"
             ),
             Self::SessionNotFound(address) => write!(f, "no session for {address}"),
+            Self::NoMatchingSession(address) => {
+                write!(f, "no session with {address} could decrypt the message")
+            }
+            #[cfg(feature = "sender-keys")]
+            Self::NoSenderKeyState {
+                sender,
+                distribution_id,
+            } => write!(f, "no sender key from {sender} for {distribution_id}"),
             Self::UntrustedIdentity(address) => write!(f, "untrusted identity for {address}"),
             Self::PolicyViolation { policy, version } => {
                 write!(f, "protocol version {version} refused by policy {policy:?}")

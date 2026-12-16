@@ -250,9 +250,7 @@ fn decrypt_with_record<R: CryptoRng + Rng>(
             record.promote_old_session(index, state);
             Ok(plaintext)
         }
-        None => Err(Error::InvalidMessage(
-            "no session could decrypt the message",
-        )),
+        None => Err(Error::NoMatchingSession(remote_address.to_string())),
     }
 }
 
