@@ -136,3 +136,19 @@ pub struct PreKeyMessageStructure {
     #[prost(bytes = "vec", optional, tag = "4")]
     pub message: Option<Vec<u8>>,
 }
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct LogicalFingerprint {
+    #[prost(bytes = "vec", optional, tag = "1")]
+    pub content: Option<Vec<u8>>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct CombinedFingerprints {
+    #[prost(uint32, optional, tag = "1")]
+    pub version: Option<u32>,
+    #[prost(message, optional, tag = "2")]
+    pub local_fingerprint: Option<LogicalFingerprint>,
+    #[prost(message, optional, tag = "3")]
+    pub remote_fingerprint: Option<LogicalFingerprint>,
+}

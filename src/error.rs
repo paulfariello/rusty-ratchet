@@ -12,6 +12,8 @@ pub enum Error {
     SessionNotFound(String),
     UntrustedIdentity(String),
     Store(String),
+    InvalidFingerprint(&'static str),
+    FingerprintVersionMismatch { theirs: u32, ours: u32 },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -41,6 +43,13 @@ impl fmt::Display for Error {
             Self::SessionNotFound(address) => write!(f, "no session for {address}"),
             Self::UntrustedIdentity(address) => write!(f, "untrusted identity for {address}"),
             Self::Store(why) => write!(f, "store failure: {why}"),
+            Self::InvalidFingerprint(why) => write!(f, "invalid fingerprint: {why}"),
+            Self::FingerprintVersionMismatch { theirs, ours } => {
+                write!(
+                    f,
+                    "fingerprint version mismatch: theirs {theirs}, ours {ours}"
+                )
+            }
         }
     }
 }

@@ -7,9 +7,10 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
 
 ## Layout
 - `src/lib.rs` — public API (re-exports only).
-- `src/{curve,identity,address,message,proto,ratchet,session,state,store,cipher,error}.rs` — protocol code.
+- `src/{curve,identity,address,message,proto,ratchet,session,state,store,cipher,error,fingerprint}.rs` — protocol code.
 - `src/interop/` — `#[cfg(test)]` oracle tests against libsignal v0.20 (cross conversations,
-  golden fixtures in `src/fixtures/`, wire layout, hostile inputs, limits).
+  golden fixtures in `src/fixtures/`, wire layout, hostile inputs, limits) and against a recent
+  libsignal (`libsignal_protocol_recent`, ADR 0003) for newer primitives such as safety numbers.
 
 ## Rules
 - TDD: write the failing test first. Every new primitive must pass a libsignal oracle test before merge.

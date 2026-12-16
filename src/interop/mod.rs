@@ -15,6 +15,7 @@ use super::message::{PreKeyMessage, RatchetMessage};
 use super::store::CryptoStore;
 use crate as native;
 
+mod fingerprint;
 mod golden;
 mod hostile;
 mod limits;
