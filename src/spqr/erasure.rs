@@ -14,6 +14,9 @@ const POLYS: usize = CHUNK_SIZE / 2;
 /// The longest value SPQR v1 encodes is the 1152 byte ML-KEM-768 encapsulation key.
 const MAX_POINTS: usize = 576;
 const MAX_INTERPOLATED_COEFFICIENTS: usize = 37;
+/// A decoder keeps at most the data points plus as many again while short of
+/// them; anything longer in a stored state is corrupt.
+const MAX_HELD_POINTS: usize = 2 * MAX_POINTS.div_ceil(POLYS);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Chunk {
@@ -204,6 +207,10 @@ impl Decoder {
         })
     }
 
+    pub fn expected_len(&self) -> usize {
+        2 * self.points_needed
+    }
+
     fn needed(&self, poly: usize) -> usize {
         self.points_needed / POLYS + usize::from(poly < self.points_needed % POLYS)
     }
@@ -267,7 +274,10 @@ impl Decoder {
     pub fn from_proto(stored: &proto::PolynomialDecoder) -> Result<Self, Error> {
         if stored.pts.len() != POLYS
             || stored.pts_needed as usize > MAX_POINTS
-            || stored.pts.iter().any(|held| held.len() % 4 != 0)
+            || stored
+                .pts
+                .iter()
+                .any(|held| !held.len().is_multiple_of(4) || held.len() / 4 > MAX_HELD_POINTS)
         {
             return Err(Error::StateDecode);
         }

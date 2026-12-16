@@ -107,6 +107,9 @@ impl Authenticator {
 
     pub fn from_proto(stored: Option<&proto::Authenticator>) -> Result<Self, Error> {
         let stored = stored.ok_or(Error::StateDecode)?;
+        if stored.root_key.len() != 32 || stored.mac_key.len() != 32 {
+            return Err(Error::StateDecode);
+        }
         Ok(Self {
             root_key: Zeroizing::new(stored.root_key.clone()),
             mac_key: Zeroizing::new(stored.mac_key.clone()),

@@ -7,7 +7,7 @@ use rand::{CryptoRng, Rng};
 
 use super::auth::{epoch_secret, Authenticator, MAC_LEN};
 use super::erasure::{Chunk, Decoder, Encoder, CHUNK_SIZE};
-use super::kem768::{self, CT1_LEN, CT2_LEN, DK_LEN, EK_LEN, ENCAPS_STATE_LEN, HEADER_LEN};
+use super::kem768::{self, CT1_LEN, CT2_LEN, DK_LEN, EK_LEN, HEADER_LEN};
 use super::{proto, Epoch, Error};
 
 const HEADER_AND_MAC: usize = HEADER_LEN + MAC_LEN;
@@ -471,7 +471,9 @@ impl Braid {
                 receiving_ct2.add_chunk(chunk);
                 match receiving_ct2.decoded() {
                     Some(ct2_and_mac) => {
-                        let (ct2, mac) = ct2_and_mac.split_at(CT2_LEN);
+                        let (ct2, mac) = ct2_and_mac
+                            .split_at_checked(CT2_LEN)
+                            .ok_or(Error::StateDecode)?;
                         let kem_secret = kem768::decapsulate(&dk, &ct1, ct2)?;
                         let epoch_secret = epoch_secret(&kem_secret, base.epoch);
                         base.auth.update(base.epoch, &epoch_secret);
@@ -510,7 +512,9 @@ impl Braid {
                 receiving_header.add_chunk(chunk);
                 match receiving_header.decoded() {
                     Some(header_and_mac) => {
-                        let (header, mac) = header_and_mac.split_at(HEADER_LEN);
+                        let (header, mac) = header_and_mac
+                            .split_at_checked(HEADER_LEN)
+                            .ok_or(Error::StateDecode)?;
                         base.auth.verify_header(base.epoch, header, mac)?;
                         Self::HeaderReceived {
                             base,
@@ -658,6 +662,14 @@ fn receiving(uc: proto::Unchunked, decoder: &Decoder) -> proto::Receiving {
 
 const NONE: &[u8] = &[];
 
+fn encaps_state_of(value: &[u8]) -> Result<Vec<u8>, Error> {
+    if kem768::encaps_state_is_usable(value) {
+        Ok(value.to_vec())
+    } else {
+        Err(Error::StateDecode)
+    }
+}
+
 /// Checks the stored sizes so a corrupt record fails here rather than in the KEM.
 fn sized(value: &[u8], len: usize) -> Result<Vec<u8>, Error> {
     if value.len() == len {
@@ -682,8 +694,14 @@ fn encoder_of(stored: &Option<proto::PolynomialEncoder>) -> Result<Encoder, Erro
     Encoder::from_proto(stored.as_ref().ok_or(Error::StateDecode)?)
 }
 
-fn decoder_of(stored: &Option<proto::PolynomialDecoder>) -> Result<Decoder, Error> {
-    Decoder::from_proto(stored.as_ref().ok_or(Error::StateDecode)?)
+/// The decoder must expect exactly the value its state receives, or `decoded`
+/// would hand back a value of the wrong length.
+fn decoder_of(stored: &Option<proto::PolynomialDecoder>, len: usize) -> Result<Decoder, Error> {
+    let decoder = Decoder::from_proto(stored.as_ref().ok_or(Error::StateDecode)?)?;
+    if decoder.expected_len() != len {
+        return Err(Error::StateDecode);
+    }
+    Ok(decoder)
 }
 
 impl Braid {
@@ -805,7 +823,7 @@ impl Braid {
                 Self::HeaderSent {
                     dk: sized(&uc.field3, DK_LEN)?,
                     sending_ek: encoder_of(&s.encoder)?,
-                    receiving_ct1: decoder_of(&s.decoder)?,
+                    receiving_ct1: decoder_of(&s.decoder, CT1_LEN)?,
                     base,
                 }
             }
@@ -823,19 +841,19 @@ impl Braid {
                 Self::EkSentCt1Received {
                     dk: sized(&uc.field3, DK_LEN)?,
                     ct1: sized(&uc.field4, CT1_LEN)?,
-                    receiving_ct2: decoder_of(&s.decoder)?,
+                    receiving_ct2: decoder_of(&s.decoder, CT2_AND_MAC)?,
                     base,
                 }
             }
             P::NoHeaderReceived(s) => Self::NoHeaderReceived {
                 base: base_of(&s.uc)?.0,
-                receiving_header: decoder_of(&s.decoder)?,
+                receiving_header: decoder_of(&s.decoder, HEADER_AND_MAC)?,
             },
             P::HeaderReceived(s) => {
                 let (base, uc) = base_of(&s.uc)?;
                 Self::HeaderReceived {
                     header: sized(&uc.field3, HEADER_LEN)?,
-                    receiving_ek: decoder_of(&s.decoder)?,
+                    receiving_ek: decoder_of(&s.decoder, EK_LEN)?,
                     base,
                 }
             }
@@ -843,17 +861,17 @@ impl Braid {
                 let (base, uc) = base_of(&s.uc)?;
                 Self::Ct1Sampled {
                     header: sized(&uc.field3, HEADER_LEN)?,
-                    encaps_state: sized(&uc.field4, ENCAPS_STATE_LEN)?,
+                    encaps_state: encaps_state_of(&uc.field4)?,
                     ct1: sized(&uc.field5, CT1_LEN)?,
                     sending_ct1: encoder_of(&s.encoder)?,
-                    receiving_ek: decoder_of(&s.decoder)?,
+                    receiving_ek: decoder_of(&s.decoder, EK_LEN)?,
                     base,
                 }
             }
             P::EkReceivedCt1Sampled(s) => {
                 let (base, uc) = base_of(&s.uc)?;
                 Self::EkReceivedCt1Sampled {
-                    encaps_state: sized(&uc.field3, ENCAPS_STATE_LEN)?,
+                    encaps_state: encaps_state_of(&uc.field3)?,
                     ek: sized(&uc.field4, EK_LEN)?,
                     ct1: sized(&uc.field5, CT1_LEN)?,
                     sending_ct1: encoder_of(&s.encoder)?,
@@ -864,9 +882,9 @@ impl Braid {
                 let (base, uc) = base_of(&s.uc)?;
                 Self::Ct1Acknowledged {
                     header: sized(&uc.field3, HEADER_LEN)?,
-                    encaps_state: sized(&uc.field4, ENCAPS_STATE_LEN)?,
+                    encaps_state: encaps_state_of(&uc.field4)?,
                     ct1: sized(&uc.field5, CT1_LEN)?,
-                    receiving_ek: decoder_of(&s.decoder)?,
+                    receiving_ek: decoder_of(&s.decoder, EK_LEN)?,
                     base,
                 }
             }

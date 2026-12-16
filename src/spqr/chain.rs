@@ -20,6 +20,8 @@ const KEY_LEN: usize = 32;
 const RECORD_LEN: usize = 4 + KEY_LEN;
 /// Bounds the skipped key buffer so its size arithmetic never overflows.
 const MAX_OOO_KEYS_LIMIT: u32 = 1 << 24;
+/// Epochs only pile up while this side does not send; a handful is already a lot.
+const MAX_STORED_EPOCHS: usize = 16;
 /// libsignal keeps the epoch before the one it sends on, for late messages.
 const EPOCHS_KEPT_BEFORE_SEND_EPOCH: usize = 1;
 
@@ -50,7 +52,9 @@ impl ChainParams {
             max_jump: or_default(stored.max_jump, Self::DEFAULT.max_jump),
             max_ooo_keys: or_default(stored.max_ooo_keys, Self::DEFAULT.max_ooo_keys),
         };
-        if params.max_ooo_keys > MAX_OOO_KEYS_LIMIT {
+        // Lifting the jump limit (libsignal does for self sessions) would let an
+        // unauthenticated message cost billions of derivations.
+        if params.max_ooo_keys > MAX_OOO_KEYS_LIMIT || params.max_jump > Self::DEFAULT.max_jump {
             return Err(Error::StateDecode);
         }
         Ok(params)
@@ -339,6 +343,9 @@ impl Chain {
                 .ok_or(Error::StateDecode)
                 .and_then(HalfChain::from_proto)
         };
+        if stored.links.len() > MAX_STORED_EPOCHS || stored.next_root.len() != KEY_LEN {
+            return Err(Error::StateDecode);
+        }
         Ok(Self {
             direction: Direction::from_proto(stored.direction)?,
             current_epoch: stored.current_epoch,
@@ -431,13 +438,29 @@ mod tests {
             ChainParams::DEFAULT.to_proto(),
             proto::ChainParams::default()
         );
-        let self_session = ChainParams {
+        let tighter = ChainParams {
+            max_jump: 100,
+            max_ooo_keys: 10,
+        };
+        assert_eq!(
+            ChainParams::from_proto(&tighter.to_proto()).unwrap(),
+            tighter
+        );
+    }
+
+    #[test]
+    fn stored_limits_beyond_the_defaults_are_refused() {
+        let unbounded = ChainParams {
             max_jump: u32::MAX,
             ..ChainParams::DEFAULT
         };
-        assert_eq!(
-            ChainParams::from_proto(&self_session.to_proto()).unwrap(),
-            self_session
-        );
+        assert!(ChainParams::from_proto(&unbounded.to_proto()).is_err());
+        let (a, _) = pair();
+        let mut stored = a.to_proto();
+        stored.next_root.pop();
+        assert!(Chain::from_proto(&stored).is_err());
+        let mut stored = a.to_proto();
+        stored.links = vec![stored.links[0].clone(); MAX_STORED_EPOCHS + 1];
+        assert!(Chain::from_proto(&stored).is_err());
     }
 }

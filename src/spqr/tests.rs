@@ -212,12 +212,23 @@ fn small_out_of_order_window_matches_the_oracle() {
 }
 
 #[test]
-fn self_session_params_match_the_oracle() {
-    let params = ChainParams {
-        max_jump: u32::MAX,
-        ..ChainParams::DEFAULT
-    };
-    conversation(200, 0.1, 0.3, params);
+fn self_session_params_are_refused_where_the_oracle_lifts_the_jump_limit() {
+    let auth_key = [41u8; 32];
+    let unbounded = spqr::initial_state(spqr::Params {
+        direction: spqr::Direction::A2B,
+        version: spqr::Version::V1,
+        min_version: spqr::Version::V1,
+        auth_key: &auth_key,
+        chain_params: spqr::ChainParams {
+            max_jump: u32::MAX,
+            max_ooo_keys: ChainParams::DEFAULT.max_ooo_keys,
+        },
+    })
+    .unwrap();
+    assert_eq!(
+        send(&unbounded, &mut Replay(1)).err(),
+        Some(Error::StateDecode)
+    );
 }
 
 #[test]
@@ -363,20 +374,95 @@ fn hostile_messages_are_refused_like_the_oracle() {
     }
 }
 
-#[test]
-fn corrupt_states_are_refused_like_the_oracle() {
-    let a = states(
+/// Our state checks are stricter than the oracle's, so a corrupt state may be
+/// refused here alone; whatever we accept must still match the oracle.
+fn send_corrupt(state: &[u8], seed: u64) {
+    let Ok(ours) = send(state, &mut Replay(seed)) else {
+        return;
+    };
+    let theirs = spqr::send(&state.to_vec(), &mut Replay(seed)).expect("oracle accepts too");
+    assert_eq!((ours.message, ours.state), (theirs.msg, theirs.state));
+}
+
+fn recv_corrupt(state: &[u8], message: &[u8]) {
+    let Ok(ours) = recv(state, message) else {
+        return;
+    };
+    let theirs = spqr::recv(&state.to_vec(), &message.to_vec()).expect("oracle accepts too");
+    assert_eq!(ours.state, theirs.state);
+}
+
+/// Every (receiver state, next message) pair of an in order conversation.
+fn deliveries(steps: u64) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let mut a = states(
         Direction::A2B,
         Version::V1,
         Version::V1,
         ChainParams::DEFAULT,
     );
-    let sent = send_both(&a, 2).unwrap();
-    let mut rng = rng();
-    for _ in 0..300 {
-        let mut state = sent.state.clone();
-        let at = rng.random_range(0..state.len());
-        state[at] ^= 1 << rng.random_range(0..8);
-        let _ = send_both(&state, 4);
+    let mut b = states(
+        Direction::B2A,
+        Version::V1,
+        Version::V1,
+        ChainParams::DEFAULT,
+    );
+    let mut out = Vec::new();
+    for step in 0..steps {
+        let (from, to) = if step % 2 == 1 {
+            (&mut b, &mut a)
+        } else {
+            (&mut a, &mut b)
+        };
+        let sent = send_both(from, step).unwrap();
+        *from = sent.state;
+        out.push((to.clone(), sent.message.clone()));
+        *to = recv_both(to, &sent.message).unwrap().state;
     }
+    out
+}
+
+#[test]
+fn corrupt_states_are_refused_without_panicking() {
+    let mut rng = rng();
+    for (state, message) in deliveries(240).into_iter().step_by(3) {
+        for _ in 0..20 {
+            let mut corrupt = state.clone();
+            let at = rng.random_range(0..corrupt.len());
+            corrupt[at] ^= 1 << rng.random_range(0..8);
+            send_corrupt(&corrupt, 4);
+            recv_corrupt(&corrupt, &message);
+        }
+    }
+}
+
+/// A decoder expecting a shorter value than its state receives would decode a
+/// value too short to split into the value and its MAC.
+#[test]
+fn decoders_expecting_the_wrong_length_are_refused() {
+    let mut checked = std::collections::HashSet::new();
+    fn receiving_decoder(
+        stored: &mut proto::PqRatchetState,
+    ) -> Option<&mut proto::PolynomialDecoder> {
+        match stored.v1.as_mut()?.inner.as_mut()? {
+            proto::V1Inner::NoHeaderReceived(proto::Receiving { decoder, .. })
+            | proto::V1Inner::EkSentCt1Received(proto::Chunked { decoder, .. }) => decoder.as_mut(),
+            _ => None,
+        }
+    }
+    for (state, message) in deliveries(240) {
+        let mut stored = decode_state(&state).unwrap();
+        let Some(genuine) = receiving_decoder(&mut stored).map(|d| d.pts_needed) else {
+            continue;
+        };
+        checked.insert(genuine);
+        for pts_needed in [1, 2, genuine - 1, genuine + 1] {
+            let mut corrupt = stored.clone();
+            receiving_decoder(&mut corrupt).unwrap().pts_needed = pts_needed;
+            assert_eq!(
+                recv(&corrupt.encode_to_vec(), &message).err(),
+                Some(Error::StateDecode)
+            );
+        }
+    }
+    assert_eq!(checked.len(), 2, "both receiving states seen");
 }

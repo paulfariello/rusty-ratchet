@@ -60,8 +60,52 @@ pub(super) fn encapsulate1<R: CryptoRng + Rng>(
     })
 }
 
+/// The encapsulation state is libcrux's `r` vector, the `e2` error polynomial
+/// (256 i16 at these bytes) and 32 random bytes. Every `e2` coefficient is a
+/// CBD(2) sample in [-2, 2]; libcrux adds to them without a range check.
+const ERROR2: std::ops::Range<usize> = 1536..2048;
+const STATE_RANDOMNESS_LEN: usize = 32;
+
+fn error2_in_range(state: &[u8], swapped: bool) -> bool {
+    state[ERROR2].as_chunks::<2>().0.iter().all(|&[a, b]| {
+        let coefficient = if swapped {
+            i16::from_be_bytes([a, b])
+        } else {
+            i16::from_le_bytes([a, b])
+        };
+        (-2..=2).contains(&coefficient)
+    })
+}
+
+/// Some libcrux versions stored the state's i16 values byte swapped
+/// (cryspen/libcrux#1275), so libsignal accepts either order.
+pub(super) fn encaps_state_is_usable(state: &[u8]) -> bool {
+    state.len() == ENCAPS_STATE_LEN
+        && (error2_in_range(state, false) || error2_in_range(state, true))
+}
+
+/// The state in libcrux's current byte order; the `e2` coefficients tell which
+/// order it was stored in.
+fn normalized(state: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+    if !encaps_state_is_usable(state) {
+        return Err(Error::StateDecode);
+    }
+    let mut state = Zeroizing::new(state.to_vec());
+    if !error2_in_range(&state, false) {
+        let values = ENCAPS_STATE_LEN - STATE_RANDOMNESS_LEN;
+        for pair in state[..values].as_chunks_mut::<2>().0 {
+            pair.swap(0, 1);
+        }
+    }
+    Ok(state)
+}
+
 pub(super) fn encapsulate2(ek: &[u8], state: &[u8]) -> Result<Vec<u8>, Error> {
-    let state = state.try_into().map_err(|_| Error::StateDecode)?;
+    let state = normalized(state)?;
+    let state = state
+        .as_slice()
+        .try_into()
+        .map_err(|_| Error::StateDecode)?;
     let ek = ek.try_into().map_err(|_| Error::StateDecode)?;
     incremental::encapsulate2(state, ek)
         .map(|ct2| ct2.value.to_vec())
@@ -95,6 +139,25 @@ mod tests {
         assert_eq!(incremental::Ciphertext1::len(), CT1_LEN);
         assert_eq!(incremental::Ciphertext2::len(), CT2_LEN);
         assert_eq!(incremental::key_pair_compressed_len(), DK_LEN);
+    }
+
+    #[test]
+    fn byte_swapped_or_out_of_range_encapsulation_states_are_handled() {
+        let keys = generate(&mut rng());
+        let sent = encapsulate1(&keys.header, &mut rng()).unwrap();
+        let ct2 = encapsulate2(&keys.ek, &sent.state).unwrap();
+
+        let mut swapped = sent.state.clone();
+        for pair in swapped[..ENCAPS_STATE_LEN - STATE_RANDOMNESS_LEN].chunks_mut(2) {
+            pair.swap(0, 1);
+        }
+        assert!(encaps_state_is_usable(&swapped));
+        assert_eq!(encapsulate2(&keys.ek, &swapped).unwrap(), ct2);
+
+        let mut overflowing = sent.state.clone();
+        overflowing[ERROR2.start..ERROR2.start + 2].copy_from_slice(&0x7ff0i16.to_le_bytes());
+        assert!(!encaps_state_is_usable(&overflowing));
+        assert!(encapsulate2(&keys.ek, &overflowing).is_err());
     }
 
     #[test]
