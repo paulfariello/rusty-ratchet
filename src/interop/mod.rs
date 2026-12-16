@@ -18,6 +18,7 @@ use crate as native;
 mod fingerprint;
 mod golden;
 mod hostile;
+mod kem;
 mod limits;
 #[cfg(feature = "sealed-sender")]
 mod sealed_sender;

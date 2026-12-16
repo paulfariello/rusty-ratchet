@@ -8,6 +8,7 @@ mod curve;
 mod error;
 mod fingerprint;
 mod identity;
+pub mod kem;
 mod message;
 mod proto;
 mod ratchet;
