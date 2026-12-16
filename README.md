@@ -21,9 +21,14 @@ Implemented today:
   parsing, single-recipient decrypt)
 - Sender keys (feature `sender-keys`): distribution messages, signed group messages, records and a
   `SenderKeyStore` trait
+- `zkgroup` feature (`docs/zkgroup.md`): SHO and poksho proofs, zkcredential issuance and
+  presentation, group params from a master key, ACI/PNI and profile key encryption, profile key
+  commitments, versions and access keys, group blob encryption, and Signal's production and
+  staging `ServerPublicParams`
 
-Planned (see `docs/adr/`): SPQR (current Signal clients require it, ADR 0006) and zkgroup. Heavy
-optional parts sit behind the `zkgroup`, `sealed-sender` and `sender-keys` cargo features.
+Planned (see `docs/adr/`): SPQR (current Signal clients require it, ADR 0006) and the remaining
+zkgroup credentials (auth credentials, group send endorsements, profile key credentials; ADR 0008).
+Heavy optional parts sit behind the `zkgroup`, `sealed-sender` and `sender-keys` cargo features.
 
 ## Testing
 
@@ -35,7 +40,8 @@ cargo test --all-features
 Every primitive is checked against libsignal used only as a dev-dependency oracle: v0.20 for the
 OMEMO session core (randomised cross conversations in both directions, golden wire fixtures and
 hostile inputs), a recent release for newer primitives and formats Signal changed since (safety
-numbers, sealed sender v2, PQXDH and v4 messages; ADR 0003 and 0006).
+numbers, sealed sender v2, PQXDH and v4 messages; ADR 0003 and 0006), and v0.109.3 for zkgroup
+(published test vectors and randomised byte comparisons; ADR 0008).
 
 `docs/omemo-crypto.md` records how the implementation was written and verified.
 
