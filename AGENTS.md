@@ -1,0 +1,27 @@
+# AGENTS.md
+
+Standalone Signal protocol crate for v3 sessions (OMEMO 0.3) and for current Signal clients.
+
+Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Decisions go in
+`docs/adr/`. `docs/omemo-crypto.md` explains the existing implementation and how it was verified.
+
+## Layout
+- `src/lib.rs` — public API (re-exports only).
+- `src/{curve,identity,address,message,proto,ratchet,session,state,store,cipher,error}.rs` — protocol code.
+- `src/interop/` — `#[cfg(test)]` oracle tests against libsignal v0.20 (cross conversations,
+  golden fixtures in `src/fixtures/`, wire layout, hostile inputs, limits).
+
+## Rules
+- TDD: write the failing test first. Every new primitive must pass a libsignal oracle test before merge.
+- libsignal is a **dev-dependency oracle only**, never a runtime dependency. Never copy libsignal
+  (AGPL) or other GPL Signal code; write from the public specifications.
+- Comments: default to none; only *why*, never *what*. No banners, no TODO without an owner.
+- Run `pre-commit run --all-files` and `cargo test` before every commit.
+- Conventional Commits; allowed types: feat, fix, build, chore, config, doc, test, refactor. First
+  line says what, body says why (concise).
+- Commit with `git commit --no-gpg-sign`, ending with the trailer
+  `Co-authored-by: Claude Code claude-opus-5-5 <noreply@anthropic.com>` (use your exact model id).
+- Atomic commits that build and pass tests, `Cargo.lock` included.
+- Never push. Never rewrite `main`. Work in a git worktree on a `feat/<feature>` branch.
+- Non-trivial decision not covered by the ADRs: write `docs/adr/NNNN-slug.md` with status
+  `proposed` and report it.
