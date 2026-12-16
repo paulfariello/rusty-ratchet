@@ -8,9 +8,11 @@ use rand::{CryptoRng, Rng};
 use super::address::{KyberPreKeyId, PreKeyId, ProtocolAddress};
 use super::curve::{KeyPair, PublicKey};
 use super::error::{Error, Result};
+use subtle::ConstantTimeEq;
+
 use super::message::{
-    CiphertextMessage, KyberPayload, PreKeyMessage, RatchetMessage, KYBER_VERSION,
-    PRE_KYBER_VERSION,
+    encode_addresses, CiphertextMessage, KyberPayload, PreKeyMessage, RatchetMessage,
+    KYBER_VERSION, PRE_KYBER_VERSION,
 };
 use super::policy::ProtocolPolicy;
 use super::ratchet::{ChainKey, MessageKeys, RootKey};
@@ -52,9 +54,24 @@ pub fn message_encrypt_with_policy<S: CryptoStore>(
     message_encrypt_with_rng(plaintext, remote_address, store, policy, &mut rand::rng())
 }
 
+/// Binds no addresses, so libsignal accepts the message as from an older client.
 pub fn message_encrypt_with_rng<S: CryptoStore, R: CryptoRng + Rng>(
     plaintext: &[u8],
     remote_address: &ProtocolAddress,
+    store: &mut S,
+    policy: ProtocolPolicy,
+    csprng: &mut R,
+) -> Result<CiphertextMessage> {
+    message_encrypt_with_local_address(plaintext, remote_address, None, store, policy, csprng)
+}
+
+/// With this device's address, a v4 pre key message binds both ends into its MAC (the
+/// `addresses` field), as libsignal does, so it cannot be redirected to or as another device.
+/// Later messages, v3 sessions and names that are not Signal service ids bind nothing.
+pub fn message_encrypt_with_local_address<S: CryptoStore, R: CryptoRng + Rng>(
+    plaintext: &[u8],
+    remote_address: &ProtocolAddress,
+    local_address: Option<&ProtocolAddress>,
     store: &mut S,
     policy: ProtocolPolicy,
     csprng: &mut R,
@@ -84,6 +101,10 @@ pub fn message_encrypt_with_rng<S: CryptoStore, R: CryptoRng + Rng>(
         .map_err(|_| Error::InvalidState("bad session version"))?;
     let local_identity = state.local_identity_key()?;
     let their_identity = state.remote_identity_key()?;
+    let pre_key_items = state.unacknowledged_pre_key_message_items()?;
+    let addresses = local_address
+        .filter(|_| version == KYBER_VERSION && pre_key_items.is_some())
+        .and_then(|local| encode_addresses(local, remote_address));
 
     let ciphertext = aes_cbc_encrypt(&message_keys.cipher_key, &message_keys.iv, plaintext);
     let message = RatchetMessage::new(
@@ -96,9 +117,10 @@ pub fn message_encrypt_with_rng<S: CryptoStore, R: CryptoRng + Rng>(
         &local_identity,
         &their_identity,
         spqr_sent.as_ref().map_or(&[][..], |sent| &sent.message),
+        addresses.as_deref(),
     );
 
-    let outgoing = match state.unacknowledged_pre_key_message_items()? {
+    let outgoing = match pre_key_items {
         Some(items) => CiphertextMessage::PreKeyMessage(PreKeyMessage::new(
             version,
             state.local_registration_id(),
@@ -150,6 +172,7 @@ pub struct Decrypted {
     pub kyber_pre_key_id: Option<KyberPreKeyId>,
 }
 
+/// Checks no addresses: see [`message_decrypt_with_local_address`].
 pub fn message_decrypt_with_policy<S: CryptoStore, R: CryptoRng + Rng>(
     message: &CiphertextMessage,
     remote_address: &ProtocolAddress,
@@ -157,13 +180,31 @@ pub fn message_decrypt_with_policy<S: CryptoStore, R: CryptoRng + Rng>(
     policy: ProtocolPolicy,
     csprng: &mut R,
 ) -> Result<Decrypted> {
+    message_decrypt_with_local_address(message, remote_address, None, store, policy, csprng)
+}
+
+/// With this device's address, a v4 message that binds its ends must name `remote_address`
+/// as sender and this device as recipient, or it fails like a bad MAC. A message binding
+/// none is accepted, as libsignal does: only pre key messages bind them.
+pub fn message_decrypt_with_local_address<S: CryptoStore, R: CryptoRng + Rng>(
+    message: &CiphertextMessage,
+    remote_address: &ProtocolAddress,
+    local_address: Option<&ProtocolAddress>,
+    store: &mut S,
+    policy: ProtocolPolicy,
+    csprng: &mut R,
+) -> Result<Decrypted> {
+    let addresses = Addresses {
+        local: local_address,
+        remote: remote_address,
+    };
     match message {
         CiphertextMessage::RatchetMessage(message) => {
             policy.check(message.message_version().into())?;
             let mut record = store
                 .load_session(remote_address)?
                 .ok_or_else(|| session_not_found(remote_address))?;
-            let plaintext = decrypt_with_record(&mut record, message, remote_address, csprng)?;
+            let plaintext = decrypt_with_record(&mut record, message, &addresses, csprng)?;
             commit(store, remote_address, &record)?;
             Ok(Decrypted {
                 plaintext,
@@ -176,7 +217,7 @@ pub fn message_decrypt_with_policy<S: CryptoStore, R: CryptoRng + Rng>(
             let mut record = store.load_session_or_default(remote_address)?;
             let consumed = process_prekey(message, remote_address, &mut record, store, policy)?;
             let plaintext =
-                decrypt_with_record(&mut record, message.message(), remote_address, csprng)?;
+                decrypt_with_record(&mut record, message.message(), &addresses, csprng)?;
             let ConsumedPreKeys { one_time, kyber } = consumed;
             if let Some((id, signed_pre_key_id, base_key)) = &kyber {
                 store.mark_kyber_pre_key_used(*id, *signed_pre_key_id, base_key)?;
@@ -216,11 +257,12 @@ fn commit<S: CryptoStore>(
 fn decrypt_with_record<R: CryptoRng + Rng>(
     record: &mut SessionRecord,
     message: &RatchetMessage,
-    remote_address: &ProtocolAddress,
+    addresses: &Addresses,
     csprng: &mut R,
 ) -> Result<Vec<u8>> {
+    let remote_address = addresses.remote;
     if let Some(current) = record.session_state_mut() {
-        if let Some(plaintext) = attempt(current, message, remote_address, None, csprng)? {
+        if let Some(plaintext) = attempt(current, message, addresses, None, csprng)? {
             return Ok(plaintext);
         }
     }
@@ -236,9 +278,7 @@ fn decrypt_with_record<R: CryptoRng + Rng>(
                 continue;
             }
         };
-        if let Some(plaintext) =
-            attempt(&mut candidate, message, remote_address, Some(index), csprng)?
-        {
+        if let Some(plaintext) = attempt(&mut candidate, message, addresses, Some(index), csprng)? {
             promoted = Some((index, candidate, plaintext));
             break;
         }
@@ -266,11 +306,12 @@ fn failure_level(err: &Error) -> log::Level {
 fn attempt<R: CryptoRng + Rng>(
     state: &mut SessionState,
     message: &RatchetMessage,
-    remote_address: &ProtocolAddress,
+    addresses: &Addresses,
     archived_index: Option<usize>,
     csprng: &mut R,
 ) -> Result<Option<Vec<u8>>> {
-    match authenticate(state, message, csprng) {
+    let remote_address = addresses.remote;
+    match authenticate(state, message, addresses, csprng) {
         Ok(verified) => apply(state, message, verified).map(Some),
         Err(err @ Error::DuplicateMessage { .. }) => Err(err),
         Err(err) => {
@@ -279,6 +320,27 @@ fn attempt<R: CryptoRng + Rng>(
                 "Session failed address={remote_address} archived_index={archived_index:?} error={err}"
             );
             Ok(None)
+        }
+    }
+}
+
+struct Addresses<'a> {
+    local: Option<&'a ProtocolAddress>,
+    remote: &'a ProtocolAddress,
+}
+
+impl Addresses<'_> {
+    /// Run only once the MAC verified: what the field holds is otherwise unauthenticated.
+    fn check(&self, message: &RatchetMessage) -> Result<()> {
+        let (Some(received), Some(local)) = (message.addresses(), self.local) else {
+            return Ok(());
+        };
+        if message.message_version() != KYBER_VERSION {
+            return Ok(());
+        }
+        match encode_addresses(self.remote, local) {
+            Some(expected) if bool::from(expected.as_slice().ct_eq(received)) => Ok(()),
+            _ => Err(Error::InvalidMessage("addresses do not match")),
         }
     }
 }
@@ -311,6 +373,7 @@ struct Verified {
 fn authenticate<R: CryptoRng + Rng>(
     state: &SessionState,
     message: &RatchetMessage,
+    addresses: &Addresses,
     csprng: &mut R,
 ) -> Result<Verified> {
     if !state.has_sender_chain() {
@@ -375,6 +438,7 @@ fn authenticate<R: CryptoRng + Rng>(
     if !message.verify_mac(&their_identity, &our_identity, &*message_keys.mac_key) {
         return Err(Error::BadMac);
     }
+    addresses.check(message)?;
     let plaintext = aes_cbc_decrypt(&message_keys.cipher_key, &message_keys.iv, message.body())?;
 
     Ok(Verified {

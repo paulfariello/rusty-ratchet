@@ -57,8 +57,26 @@ so neither can be a runtime dependency.
 - Callers can open and accept sessions with current Signal clients, as far as the oracle
   shows; no test runs against the real service.
 - The ADR 0006 consequence "production Signal clients will refuse our sessions" no longer holds.
-- Still not done: binding and checking the `addresses` field (needs the local address in the
-  encrypt and decrypt calls); the self-session chain parameters above.
+- Still not done: the self-session chain parameters above.
+
+## Addendum: the `addresses` field
+
+- `message_encrypt_with_local_address` and `message_decrypt_with_local_address` take this
+  device's address as an `Option`; the existing calls pass `None`, so their signatures and
+  behaviour are unchanged.
+- With it, a v4 *pre key* message carries `addresses` (`SignalMessage` field 6, covered by the
+  MAC): sender then recipient, each as its fixed width service id (kind byte and UUID) and one
+  device byte, 36 bytes, as libsignal v0.109.3 writes it. libsignal binds them only while the
+  session is unacknowledged, so later messages carry none, and neither do we. Nothing is bound
+  when either name is not a service id string (a hyphenated UUID, `PNI:` prefixed for a PNI),
+  when the device id does not fit a byte, or on v3 sessions.
+- On decrypt, once the MAC verified, a v4 message carrying `addresses` must name the remote
+  address and ours, or the session attempt fails like a bad MAC (the caller sees
+  `NoMatchingSession` when no other session decrypts it). A message without them is accepted,
+  as libsignal does; so is any message when the caller passes no local address.
+- `src/interop/addresses.rs` checks the bytes against libsignal's own service id encoding, that
+  libsignal refuses our messages bound to another sender device or recipient, and that we refuse
+  its messages bound to another recipient device, account or kind.
 - Rejected: `spqr` or libsignal as a runtime dependency (AGPL, not on crates.io); allowing V0
   negotiation (no current client lacks SPQR, and it would let an active attacker strip the
   post-quantum ratchet).

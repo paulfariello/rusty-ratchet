@@ -40,6 +40,7 @@ pub(super) fn forged(ratchet_key: native::PublicKey, counter: u32) -> Msg {
         &identity,
         &identity,
         &[],
+        None,
     );
     Msg {
         prekey: false,

@@ -5,11 +5,12 @@ use prost::Message;
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
-use super::address::{KyberPreKeyId, PreKeyId, SignedPreKeyId};
+use super::address::{KyberPreKeyId, PreKeyId, ProtocolAddress, SignedPreKeyId};
 use super::curve::PublicKey;
 use super::error::{Error, Result};
 use super::identity::IdentityKey;
 use super::proto;
+use super::service_id::ServiceId;
 
 pub const PRE_KYBER_VERSION: u8 = 3;
 pub const KYBER_VERSION: u8 = 4;
@@ -41,6 +42,22 @@ fn mac(mac_key: &[u8], sender: &IdentityKey, receiver: &IdentityKey, body: &[u8]
     truncated
 }
 
+/// What a v4 message binds into its MAC: sender then recipient, each as its fixed width
+/// service id and a one byte device id. `None` unless both ends are Signal accounts.
+pub(crate) fn encode_addresses(
+    sender: &ProtocolAddress,
+    recipient: &ProtocolAddress,
+) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(2 * 18);
+    for address in [sender, recipient] {
+        let service_id = ServiceId::parse_service_id_string(address.name())?;
+        let device = u8::try_from(u32::from(address.device_id())).ok()?;
+        bytes.extend_from_slice(&service_id.fixed_width_binary());
+        bytes.push(device);
+    }
+    Some(bytes)
+}
+
 #[derive(Clone, Debug)]
 pub struct RatchetMessage {
     message_version: u8,
@@ -48,6 +65,7 @@ pub struct RatchetMessage {
     counter: u32,
     body: Box<[u8]>,
     pq_ratchet: Box<[u8]>,
+    addresses: Option<Box<[u8]>>,
     serialized: Box<[u8]>,
 }
 
@@ -63,6 +81,7 @@ impl RatchetMessage {
         sender_identity_key: &IdentityKey,
         receiver_identity_key: &IdentityKey,
         pq_ratchet: &[u8],
+        addresses: Option<&[u8]>,
     ) -> Self {
         let structure = proto::RatchetMessageStructure {
             ratchet_key: Some(sender_ratchet_key.serialize().to_vec()),
@@ -70,6 +89,7 @@ impl RatchetMessage {
             previous_counter: Some(previous_counter),
             ciphertext: Some(body.to_vec()),
             pq_ratchet: (!pq_ratchet.is_empty()).then(|| pq_ratchet.to_vec()),
+            addresses: addresses.map(<[u8]>::to_vec),
         };
         let mut serialized = Vec::with_capacity(1 + structure.encoded_len() + MAC_LEN);
         serialized.push(version_byte(message_version));
@@ -89,6 +109,7 @@ impl RatchetMessage {
             counter,
             body: body.into(),
             pq_ratchet: pq_ratchet.into(),
+            addresses: addresses.map(Into::into),
             serialized: serialized.into_boxed_slice(),
         }
     }
@@ -111,6 +132,11 @@ impl RatchetMessage {
     /// Empty when the sender has no SPQR state.
     pub fn pq_ratchet(&self) -> &[u8] {
         &self.pq_ratchet
+    }
+
+    /// The sender and recipient the sender bound, see [`encode_addresses`].
+    pub fn addresses(&self) -> Option<&[u8]> {
+        self.addresses.as_deref()
     }
 
     pub fn serialized(&self) -> &[u8] {
@@ -155,6 +181,7 @@ impl TryFrom<&[u8]> for RatchetMessage {
                 .ok_or(Error::InvalidMessage("missing ciphertext"))?
                 .into(),
             pq_ratchet: structure.pq_ratchet.unwrap_or_default().into(),
+            addresses: structure.addresses.map(Into::into),
             serialized: bytes.into(),
         })
     }

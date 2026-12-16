@@ -201,6 +201,7 @@ mod tests {
             &identity,
             &identity,
             &[],
+            None,
         )
     }
 

@@ -70,26 +70,38 @@ impl PqNative {
     }
 
     pub fn decrypt_raw(&mut self, remote: &Address, msg: &Msg) -> Result<native::Decrypted> {
+        self.decrypt_as(Some(&self.address()), remote, msg)
+    }
+
+    /// Decrypts as if this device were `local`, or without checking the addresses for `None`.
+    pub fn decrypt_as(
+        &mut self,
+        local: Option<&Address>,
+        remote: &Address,
+        msg: &Msg,
+    ) -> Result<native::Decrypted> {
         let message = native::CiphertextMessage::parse(msg.prekey, &msg.bytes)?;
-        native::message_decrypt_with_policy(
+        native::message_decrypt_with_local_address(
             &message,
             &native_addr(remote),
+            local.map(native_addr).as_ref(),
             &mut self.store,
             POLICY,
             &mut rng(),
         )
     }
-}
 
-impl Peer for PqNative {
-    fn address(&self) -> Address {
-        (self.name.clone(), self.device)
-    }
-
-    fn encrypt(&mut self, remote: &Address, plaintext: &[u8]) -> Msg {
-        let message = native::message_encrypt_with_rng(
+    /// Encrypts claiming to be `local`, or binding no addresses for `None`.
+    pub fn encrypt_as(
+        &mut self,
+        local: Option<&Address>,
+        remote: &Address,
+        plaintext: &[u8],
+    ) -> Msg {
+        let message = native::message_encrypt_with_local_address(
             plaintext,
             &native_addr(remote),
+            local.map(native_addr).as_ref(),
             &mut self.store,
             POLICY,
             &mut rng(),
@@ -99,6 +111,16 @@ impl Peer for PqNative {
             prekey: message.is_prekey(),
             bytes: message.serialized().to_vec(),
         }
+    }
+}
+
+impl Peer for PqNative {
+    fn address(&self) -> Address {
+        (self.name.clone(), self.device)
+    }
+
+    fn encrypt(&mut self, remote: &Address, plaintext: &[u8]) -> Msg {
+        self.encrypt_as(Some(&self.address()), remote, plaintext)
     }
 
     fn decrypt(&mut self, remote: &Address, msg: &Msg) -> std::result::Result<Vec<u8>, String> {
@@ -624,8 +646,8 @@ impl PqParty for PqOracle {
 }
 
 /// Service id names make libsignal bind both addresses into every message it sends.
-const ALICE_ACI: &str = "3f2a5c1e-7b4d-4e8a-9c6f-0d1b2e3a4f50";
-const BOB_ACI: &str = "a1b2c3d4-e5f6-4789-8abc-def012345678";
+pub(super) const ALICE_ACI: &str = "3f2a5c1e-7b4d-4e8a-9c6f-0d1b2e3a4f50";
+pub(super) const BOB_ACI: &str = "a1b2c3d4-e5f6-4789-8abc-def012345678";
 
 pub(super) fn pq_connected<A: PqParty, B: PqParty>(
     pre_key: Option<u32>,
