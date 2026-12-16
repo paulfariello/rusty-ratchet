@@ -28,7 +28,7 @@ pub mod zkgroup;
 pub use address::{DeviceId, KyberPreKeyId, PreKeyId, ProtocolAddress, SignedPreKeyId};
 pub use cipher::{
     message_decrypt, message_decrypt_with_policy, message_encrypt, message_encrypt_with_policy,
-    Decrypted,
+    message_encrypt_with_rng, Decrypted,
 };
 pub use curve::{KeyPair, PrivateKey, PublicKey};
 pub use error::Result;

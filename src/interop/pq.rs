@@ -87,7 +87,7 @@ impl Peer for PqNative {
     }
 
     fn encrypt(&mut self, remote: &Address, plaintext: &[u8]) -> Msg {
-        let message = native::message_encrypt_with_policy(
+        let message = native::message_encrypt_with_rng(
             plaintext,
             &native_addr(remote),
             &mut self.store,

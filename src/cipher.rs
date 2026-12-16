@@ -39,17 +39,20 @@ pub fn message_encrypt<S: CryptoStore>(
     remote_address: &ProtocolAddress,
     store: &mut S,
 ) -> Result<CiphertextMessage> {
-    // v3 sessions never draw randomness; only SPQR, in v4 sessions, does.
-    message_encrypt_with_policy(
-        plaintext,
-        remote_address,
-        store,
-        ProtocolPolicy::V3Only,
-        &mut rand::rng(),
-    )
+    message_encrypt_with_policy(plaintext, remote_address, store, ProtocolPolicy::V3Only)
 }
 
-pub fn message_encrypt_with_policy<S: CryptoStore, R: CryptoRng + Rng>(
+/// SPQR, in v4 sessions, draws its randomness from the thread RNG; v3 never draws any.
+pub fn message_encrypt_with_policy<S: CryptoStore>(
+    plaintext: &[u8],
+    remote_address: &ProtocolAddress,
+    store: &mut S,
+    policy: ProtocolPolicy,
+) -> Result<CiphertextMessage> {
+    message_encrypt_with_rng(plaintext, remote_address, store, policy, &mut rand::rng())
+}
+
+pub fn message_encrypt_with_rng<S: CryptoStore, R: CryptoRng + Rng>(
     plaintext: &[u8],
     remote_address: &ProtocolAddress,
     store: &mut S,

@@ -173,7 +173,7 @@ fn encrypting_refuses_a_session_of_the_other_version() {
     assert!(refused.unwrap_err().to_string().contains("policy"));
 
     let (mut omemo, other) = connected::<Native, Native>();
-    let refused = native::message_encrypt_with_policy(
+    let refused = native::message_encrypt_with_rng(
         b"x",
         &native_addr(&other.address()),
         &mut omemo.store,

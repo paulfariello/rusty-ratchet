@@ -40,8 +40,9 @@ so neither can be a runtime dependency.
 - Stored states are validated more strictly than libsignal does (decoder lengths per state, key
   lengths, epoch count, held points); the encapsulation state's error terms must be in range, in
   either byte order, as libsignal also requires (cryspen/libcrux#1275).
-- `message_encrypt_with_policy` takes a CSPRNG (SPQR samples ML-KEM keys and encapsulations while
-  sending). `message_encrypt` keeps its signature and uses the thread RNG, which v3 never draws on.
+- `message_encrypt_with_policy` keeps its signature and draws SPQR's randomness (ML-KEM keys and
+  encapsulations while sending) from the thread RNG; `message_encrypt_with_rng` takes a caller
+  CSPRNG. v3 sessions never draw any.
 - Tests: `src/spqr/tests.rs` feeds identical states, messages and random bytes to our
   implementation and to `spqr` v1.7.0 (a new dev-dependency, the tag libsignal pins, already in the
   lockfile through it) and requires identical states, messages and keys through lossy, reordered
@@ -56,7 +57,6 @@ so neither can be a runtime dependency.
 - Callers can open and accept sessions with current Signal clients, as far as the oracle
   shows; no test runs against the real service.
 - The ADR 0006 consequence "production Signal clients will refuse our sessions" no longer holds.
-- `message_encrypt_with_policy` callers must pass a CSPRNG (only this crate's tests did).
 - Still not done: binding and checking the `addresses` field (needs the local address in the
   encrypt and decrypt calls); the self-session chain parameters above.
 - Rejected: `spqr` or libsignal as a runtime dependency (AGPL, not on crates.io); allowing V0
