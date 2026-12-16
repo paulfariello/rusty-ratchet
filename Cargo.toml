@@ -12,13 +12,15 @@ readme = "README.md"
 [features]
 default = []
 zkgroup = []
-sealed-sender = []
+sealed-sender = ["dep:aes-gcm-siv", "dep:ctr"]
 sender-keys = []
 
 [dependencies]
 aes = "0.9"
+aes-gcm-siv = { version = "0.12.1", optional = true, default-features = false, features = ["aes", "alloc"] }
 anyhow = "^1.0"
 cbc = { version = "0.2", features = ["alloc"] }
+ctr = { version = "0.10.1", optional = true }
 curve25519-dalek = "5"
 hkdf = "0.13"
 hmac = "0.13"
@@ -32,6 +34,7 @@ zeroize = "1.9"
 [dev-dependencies]
 futures = "^0.3"
 rand07 = { package = "rand", version = "0.7.3" }
+rand09 = { package = "rand", version = "0.9" }
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.20.0" }
 # A recent release, for primitives added after v0.20 or whose wire format changed since.
 libsignal-protocol-recent = { package = "libsignal-protocol", git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }

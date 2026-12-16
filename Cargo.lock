@@ -1909,8 +1909,10 @@ name = "signal-crypto"
 version = "0.1.0"
 dependencies = [
  "aes 0.9.4",
+ "aes-gcm-siv 0.12.1",
  "anyhow",
  "cbc",
+ "ctr 0.10.1",
  "curve25519-dalek 5.1.0",
  "futures",
  "hkdf 0.13.0",
@@ -1921,6 +1923,7 @@ dependencies = [
  "prost 0.14.4",
  "rand 0.10.3",
  "rand 0.7.3",
+ "rand 0.9.5",
  "sha2 0.11.1",
  "subtle",
  "zeroize",

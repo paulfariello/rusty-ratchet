@@ -19,6 +19,8 @@ mod fingerprint;
 mod golden;
 mod hostile;
 mod limits;
+#[cfg(feature = "sealed-sender")]
+mod sealed_sender;
 mod wire;
 
 type Address = (String, u32);

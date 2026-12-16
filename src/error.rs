@@ -14,6 +14,11 @@ pub enum Error {
     Store(String),
     InvalidFingerprint(&'static str),
     FingerprintVersionMismatch { theirs: u32, ours: u32 },
+    InvalidArgument(&'static str),
+    InvalidCertificate(&'static str),
+    InvalidSealedSender(&'static str),
+    UnknownSealedSenderVersion(u8),
+    SealedSenderSelfSend,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -50,6 +55,13 @@ impl fmt::Display for Error {
                     "fingerprint version mismatch: theirs {theirs}, ours {ours}"
                 )
             }
+            Self::InvalidArgument(why) => write!(f, "invalid argument: {why}"),
+            Self::InvalidCertificate(why) => write!(f, "invalid sender certificate: {why}"),
+            Self::InvalidSealedSender(why) => write!(f, "invalid sealed sender message: {why}"),
+            Self::UnknownSealedSenderVersion(version) => {
+                write!(f, "unknown sealed sender version {version}")
+            }
+            Self::SealedSenderSelfSend => write!(f, "sealed sender message sent by this device"),
         }
     }
 }

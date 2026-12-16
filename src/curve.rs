@@ -21,18 +21,25 @@ pub struct PublicKey([u8; KEY_LEN]);
 impl PublicKey {
     pub fn deserialize(bytes: &[u8]) -> Result<Self> {
         match bytes.split_first() {
-            Some((&KEY_TYPE_CURVE25519, key)) if key.len() == KEY_LEN => {
-                let mut raw = [0u8; KEY_LEN];
-                raw.copy_from_slice(key);
-                if has_small_order(&raw) {
-                    return Err(Error::InvalidKey("small order public key"));
-                }
-                Ok(Self(raw))
-            }
-            Some((&KEY_TYPE_CURVE25519, _)) => Err(Error::InvalidKey("bad key length")),
+            Some((&KEY_TYPE_CURVE25519, key)) => match key.try_into() {
+                Ok(raw) => Self::from_djb_bytes(raw),
+                Err(_) => Err(Error::InvalidKey("bad key length")),
+            },
             Some(_) => Err(Error::InvalidKey("unknown key type")),
             None => Err(Error::InvalidKey("empty key")),
         }
+    }
+
+    /// Sealed sender v2 carries keys without the type byte.
+    pub fn from_djb_bytes(raw: &[u8; KEY_LEN]) -> Result<Self> {
+        if has_small_order(raw) {
+            return Err(Error::InvalidKey("small order public key"));
+        }
+        Ok(Self(*raw))
+    }
+
+    pub fn djb_bytes(&self) -> &[u8; KEY_LEN] {
+        &self.0
     }
 
     pub fn serialize(&self) -> [u8; KEY_LEN + 1] {

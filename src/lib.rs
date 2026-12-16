@@ -1,4 +1,5 @@
-//! Signal protocol cryptography: identity keys, X3DH, Double Ratchet, Signal v3 messages and safety numbers.
+//! Signal protocol cryptography: identity keys, X3DH, Double Ratchet, Signal v3 messages and
+//! safety numbers, plus sealed sender behind the `sealed-sender` feature.
 
 mod address;
 mod cipher;
@@ -9,13 +10,15 @@ mod identity;
 mod message;
 mod proto;
 mod ratchet;
+#[cfg(feature = "sealed-sender")]
+pub mod sealed_sender;
 mod session;
 mod state;
 mod store;
 
 pub use address::{DeviceId, PreKeyId, ProtocolAddress, SignedPreKeyId};
 pub use cipher::{message_decrypt, message_encrypt};
-pub use curve::{KeyPair, PublicKey};
+pub use curve::{KeyPair, PrivateKey, PublicKey};
 pub use error::Result;
 pub use fingerprint::{
     DisplayableFingerprint, Fingerprint, ScannableFingerprint, SAFETY_NUMBER_ITERATIONS,
