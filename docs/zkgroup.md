@@ -21,7 +21,9 @@ who they are.
 | `uid_encryption` | ACI/PNI encryption domain (Lizard-encoded UUID) | `zkgroup::crypto::{uid_struct, uid_encryption}` |
 | `profile_key_encryption`, `profile_key_commitment`, `profile_key` | Profile key encryption, commitment, version, access key | `zkgroup::crypto::profile_key_*`, `zkgroup::api::profiles` |
 | `group_params` | Master key → secret/public params, `UuidCiphertext`, `ProfileKeyCiphertext`, blob encryption | `zkgroup::api::groups` |
-| `server_params` | `ServerPublicParams` (production and staging embedded), notary signatures | `zkgroup::api::server_params` |
+| `timestamp` | `Timestamp`, seconds since the epoch, day alignment | `zkgroup::common::simple_types::Timestamp` |
+| `legacy_credentials` | Pre-zkcredential system params and credential key pairs (one `I` per key) | `zkgroup::crypto::credentials` |
+| `server_params` | `ServerPublicParams` (production and staging embedded), `ServerSecretParams` (generation, notary signatures) | `zkgroup::api::server_params` |
 | `group_send_endorsement` | Group send endorsements and the `Group-Send-Token` (ADR 0009) | `zkgroup::api::groups::group_send_endorsement` |
 
 ## Adding a credential kind

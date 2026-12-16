@@ -3,6 +3,7 @@
 mod error;
 pub mod group_params;
 pub mod group_send_endorsement;
+pub mod legacy_credentials;
 pub mod poksho;
 pub mod profile_key;
 pub mod profile_key_commitment;
@@ -24,7 +25,7 @@ pub use group_send_endorsement::{
     GroupSendEndorsementsResponse, GroupSendFullToken, GroupSendToken,
 };
 pub use profile_key::{ProfileKey, ProfileKeyCommitment, ProfileKeyVersion};
-pub use server_params::ServerPublicParams;
+pub use server_params::{ServerPublicParams, ServerSecretParams};
 pub use timestamp::{Timestamp, SECONDS_PER_DAY};
 
 #[cfg(test)]

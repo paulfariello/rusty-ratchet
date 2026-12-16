@@ -1,6 +1,8 @@
 //! zkgroup times: whole seconds since the Unix epoch, serialized as a little-endian `u64`.
 
+use super::sho::ShoApi;
 use super::wire::{Reader, Wire};
+use super::zkcredential::attributes::ClearAttribute;
 
 pub const SECONDS_PER_DAY: u64 = 24 * SECONDS_PER_HOUR;
 const SECONDS_PER_HOUR: u64 = 60 * 60;
@@ -33,7 +35,8 @@ impl Timestamp {
         self.0.to_be_bytes()
     }
 
-    fn saturating_seconds_since(self, before: Self) -> u64 {
+    /// Seconds from `before` to `self`, or zero when `self` is not later.
+    pub fn saturating_seconds_since(self, before: Self) -> u64 {
         self.0.saturating_sub(before.0)
     }
 }
@@ -60,6 +63,12 @@ impl Wire for Timestamp {
     }
     fn read(reader: &mut Reader<'_>) -> Option<Self> {
         u64::read(reader).map(Self)
+    }
+}
+
+impl ClearAttribute for Timestamp {
+    fn absorb_into(&self, sho: &mut dyn ShoApi) {
+        self.0.absorb_into(sho)
     }
 }
 
@@ -128,6 +137,31 @@ mod tests {
         assert_eq!(
             crate::zkgroup::wire::serialize(&Timestamp(0x0102)),
             [2, 1, 0, 0, 0, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn day_alignment_and_arithmetic() {
+        let day = Timestamp::from_epoch_seconds(3 * SECONDS_PER_DAY);
+        assert!(day.is_day_aligned());
+        assert!(!day.checked_add_seconds(1).unwrap().is_day_aligned());
+        assert_eq!(
+            Timestamp::from_epoch_seconds(0).checked_sub_seconds(1),
+            None
+        );
+        assert_eq!(
+            Timestamp::from_epoch_seconds(u64::MAX).checked_add_seconds(1),
+            None
+        );
+        assert_eq!(
+            day.saturating_seconds_since(day.checked_add_seconds(5).unwrap()),
+            0
+        );
+        assert_eq!(
+            day.checked_add_seconds(5)
+                .unwrap()
+                .saturating_seconds_since(day),
+            5
         );
     }
 }

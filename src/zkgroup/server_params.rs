@@ -4,14 +4,22 @@
 use std::sync::LazyLock;
 
 use curve25519_dalek::ristretto::RistrettoPoint;
+use curve25519_dalek::scalar::Scalar;
+use zeroize::Zeroize;
 
 use super::error::{Error, Result};
+use super::legacy_credentials::LegacyCredentialKeyPair;
+pub use super::legacy_credentials::LegacyCredentialPublicKey;
 use super::poksho;
+use super::sho::{sho, ShoApi, ShoExt};
 use super::wire::{public_bytes, wire_struct, Reserved};
-use super::zkcredential::credentials::CredentialPublicKey;
-use super::zkcredential::endorsements::RootPublicKey;
+use super::zkcredential::credentials::{
+    CredentialKeyPair, CredentialPublicKey, LegacyMode, RANDOMNESS_LEN,
+};
+use super::zkcredential::endorsements::{RootKeyPair, RootPublicKey};
 
 pub const SERVER_PUBLIC_PARAMS_LEN: usize = 673;
+pub const SERVER_SECRET_PARAMS_LEN: usize = 2721;
 pub const SIGNATURE_LEN: usize = 64;
 
 /// Signal's production parameters, as shipped in Signal-Android and Signal-Desktop
@@ -63,16 +71,6 @@ const STAGING_HEX: &str = "001498db555c91071b49754d08645825c7d61e200c666a53b5310
     235623ec30932142a8d0d7cffab19758009edb8226d49fabd382dcd91d850960\
     61";
 
-/// Public key of a pre-zkcredential credential kind.
-#[allow(non_snake_case)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LegacyCredentialPublicKey {
-    pub C_W: RistrettoPoint,
-    pub I: RistrettoPoint,
-}
-
-wire_struct!(LegacyCredentialPublicKey { C_W, I });
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerPublicParams {
     reserved: Reserved,
@@ -100,6 +98,134 @@ wire_struct!(ServerPublicParams {
     endorsement_public_key
 });
 public_bytes!(ServerPublicParams);
+
+/// The notary key that signs group invite links and other server-attested values.
+#[derive(Clone)]
+struct SignatureKeyPair {
+    signing_key: Scalar,
+    public_key: RistrettoPoint,
+}
+
+wire_struct!(SignatureKeyPair {
+    signing_key,
+    public_key
+});
+
+impl Drop for SignatureKeyPair {
+    fn drop(&mut self) {
+        self.signing_key.zeroize();
+    }
+}
+
+impl SignatureKeyPair {
+    fn generate(sho: &mut dyn ShoApi) -> Self {
+        let signing_key = sho.get_scalar();
+        Self {
+            signing_key,
+            public_key: RistrettoPoint::mul_base(&signing_key),
+        }
+    }
+}
+
+/// The server's secret counterpart of [`ServerPublicParams`]. Signal's servers hold the real
+/// ones; this crate uses it for test servers and to check client flows end to end. Retired
+/// credential kinds keep their keys because they are part of the byte layout.
+#[derive(Clone)]
+pub struct ServerSecretParams {
+    reserved: Reserved,
+    auth_credentials_key_pair: LegacyCredentialKeyPair<4>,
+    profile_key_credentials_key_pair: LegacyCredentialKeyPair<4>,
+    sig_key_pair: SignatureKeyPair,
+    receipt_credentials_key_pair: LegacyCredentialKeyPair<4>,
+    pni_credentials_key_pair: LegacyCredentialKeyPair<6>,
+    pub(crate) expiring_profile_key_credentials_key_pair: LegacyCredentialKeyPair<5>,
+    auth_credentials_with_pni_key_pair: LegacyCredentialKeyPair<5>,
+    pub(crate) generic_credential_key_pair: CredentialKeyPair<LegacyMode>,
+    endorsement_key_pair: RootKeyPair,
+}
+
+wire_struct!(ServerSecretParams {
+    reserved,
+    auth_credentials_key_pair,
+    profile_key_credentials_key_pair,
+    sig_key_pair,
+    receipt_credentials_key_pair,
+    pni_credentials_key_pair,
+    expiring_profile_key_credentials_key_pair,
+    auth_credentials_with_pni_key_pair,
+    generic_credential_key_pair,
+    endorsement_key_pair
+});
+public_bytes!(ServerSecretParams);
+
+impl ServerSecretParams {
+    pub fn generate(randomness: [u8; RANDOMNESS_LEN]) -> Self {
+        let mut s = sho(
+            b"Signal_ZKGroup_20200424_Random_ServerSecretParams_Generate",
+            &randomness,
+        );
+        // The derivation order, and the attribute counts of the retired kinds, are fixed by
+        // the deployed params.
+        let auth_credentials_key_pair = LegacyCredentialKeyPair::generate(&mut s, 3);
+        let profile_key_credentials_key_pair = LegacyCredentialKeyPair::generate(&mut s, 4);
+        let sig_key_pair = SignatureKeyPair::generate(&mut s);
+        let receipt_credentials_key_pair = LegacyCredentialKeyPair::generate(&mut s, 2);
+        let pni_credentials_key_pair = LegacyCredentialKeyPair::generate(&mut s, 6);
+        let expiring_profile_key_credentials_key_pair =
+            LegacyCredentialKeyPair::generate(&mut s, 5);
+        let auth_credentials_with_pni_key_pair = LegacyCredentialKeyPair::generate(&mut s, 5);
+        Self {
+            reserved: Reserved::default(),
+            auth_credentials_key_pair,
+            profile_key_credentials_key_pair,
+            sig_key_pair,
+            receipt_credentials_key_pair,
+            pni_credentials_key_pair,
+            expiring_profile_key_credentials_key_pair,
+            auth_credentials_with_pni_key_pair,
+            generic_credential_key_pair: CredentialKeyPair::generate(randomness),
+            endorsement_key_pair: RootKeyPair::generate(randomness),
+        }
+    }
+
+    pub fn public_params(&self) -> ServerPublicParams {
+        ServerPublicParams {
+            reserved: Reserved::default(),
+            auth_credentials_public_key: self.auth_credentials_key_pair.public_key(),
+            profile_key_credentials_public_key: self.profile_key_credentials_key_pair.public_key(),
+            sig_public_key: self.sig_key_pair.public_key,
+            receipt_credentials_public_key: self.receipt_credentials_key_pair.public_key(),
+            pni_credentials_public_key: self.pni_credentials_key_pair.public_key(),
+            expiring_profile_key_credentials_public_key: self
+                .expiring_profile_key_credentials_key_pair
+                .public_key(),
+            auth_credentials_with_pni_public_key: self
+                .auth_credentials_with_pni_key_pair
+                .public_key(),
+            generic_credential_public_key: self.generic_credential_key_pair.public_key().clone(),
+            endorsement_public_key: self.endorsement_key_pair.public_key(),
+        }
+    }
+
+    /// A notary signature that [`ServerPublicParams::verify_signature`] accepts.
+    pub fn sign(&self, randomness: [u8; RANDOMNESS_LEN], message: &[u8]) -> [u8; SIGNATURE_LEN] {
+        let nonce = sho(
+            b"Signal_ZKGroup_20200424_Random_ServerSecretParams_Sign",
+            &randomness,
+        )
+        .squeeze_array();
+        let signature = poksho::sign(
+            self.sig_key_pair.signing_key,
+            self.sig_key_pair.public_key,
+            message,
+            &nonce,
+        )
+        .expect("a key pair derived together always signs");
+        signature
+            .try_into()
+            .expect("a Schnorr signature is a challenge and one response")
+    }
+}
 
 /// Decoded at compile time, so a typo in the embedded params fails the build, not a call.
 const fn decode_hex<const N: usize>(hex: &str) -> [u8; N] {
@@ -195,6 +321,36 @@ mod tests {
         35bee2c295eca804aa1c4a5bca7bc6cdfbc5625639bea849f865af554694dcb9\
         4032232e96f23925fefbad358bdb82435f3925d2ea35735d77a26fe11508dcab\
         55";
+
+    #[test]
+    fn generated_secret_params_match_libsignal_public_params_and_signature() {
+        let secret = ServerSecretParams::generate(test_array_32(0));
+        assert_eq!(
+            secret.public_params().serialize(),
+            unhex(TEST_PUBLIC_PARAMS)
+        );
+        let bytes = secret.serialize();
+        assert_eq!(bytes.len(), SERVER_SECRET_PARAMS_LEN);
+        let parsed = ServerSecretParams::deserialize(&bytes).unwrap();
+        assert_eq!(parsed.serialize(), bytes);
+        assert!(ServerSecretParams::deserialize(&bytes[..bytes.len() - 1]).is_err());
+
+        let message = test_array_32(100);
+        let signature = secret.sign(test_array_32(200), &message);
+        assert_eq!(
+            signature,
+            unhex_array::<SIGNATURE_LEN>(
+                "87d354564d35ef91edba851e0815612e864c227a0471d50c270698604406d003\
+                 a55473f576cf241fc6b41c6b16e5e63b333c02fe4a33858022fdd7a4ab367b06"
+            )
+        );
+        assert_eq!(
+            secret
+                .public_params()
+                .verify_signature(&message, &signature),
+            Ok(())
+        );
+    }
 
     #[test]
     fn parses_signal_production_and_staging_params() {

@@ -359,6 +359,26 @@ fn credential_public_keys_match_zkcredential() {
 }
 
 #[test]
+fn server_secret_params_match_zkgroup() {
+    for _ in 0..8 {
+        let randomness: [u8; 32] = rng().random();
+        let ours = super::ServerSecretParams::generate(randomness);
+        let theirs = ::zkgroup::ServerSecretParams::generate(randomness);
+        assert_eq!(ours.serialize(), ::zkgroup::serialize(&theirs));
+        assert_eq!(
+            ours.public_params().serialize(),
+            ::zkgroup::serialize(&theirs.get_public_params())
+        );
+        let message = random_bytes(rng().random_range(0..100));
+        let sign_randomness: [u8; 32] = rng().random();
+        assert_eq!(
+            ours.sign(sign_randomness, &message),
+            theirs.sign(sign_randomness, &message)
+        );
+    }
+}
+
+#[test]
 fn server_public_params_and_signatures_match_zkgroup() {
     for _ in 0..8 {
         let secret = ::zkgroup::ServerSecretParams::generate(rng().random());
