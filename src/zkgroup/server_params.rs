@@ -100,19 +100,35 @@ wire_struct!(ServerPublicParams {
 });
 public_bytes!(ServerPublicParams);
 
-fn decode_hex(hex: &str) -> Vec<u8> {
-    hex.as_bytes()
-        .chunks(2)
-        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).expect("ASCII"), 16).expect("hex"))
-        .collect()
+/// Decoded at compile time, so a typo in the embedded params fails the build, not a call.
+const fn decode_hex<const N: usize>(hex: &str) -> [u8; N] {
+    const fn nibble(c: u8) -> u8 {
+        match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            _ => panic!("embedded params are lowercase hex"),
+        }
+    }
+    let hex = hex.as_bytes();
+    assert!(hex.len() == 2 * N, "embedded params have the wrong length");
+    let mut out = [0; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = (nibble(hex[2 * i]) << 4) | nibble(hex[2 * i + 1]);
+        i += 1;
+    }
+    out
 }
 
+const PRODUCTION_BYTES: [u8; SERVER_PUBLIC_PARAMS_LEN] = decode_hex(PRODUCTION_HEX);
+const STAGING_BYTES: [u8; SERVER_PUBLIC_PARAMS_LEN] = decode_hex(STAGING_HEX);
+
 static PRODUCTION: LazyLock<ServerPublicParams> = LazyLock::new(|| {
-    ServerPublicParams::deserialize(&decode_hex(PRODUCTION_HEX)).expect("valid production params")
+    ServerPublicParams::deserialize(&PRODUCTION_BYTES).expect("valid production params")
 });
 
 static STAGING: LazyLock<ServerPublicParams> = LazyLock::new(|| {
-    ServerPublicParams::deserialize(&decode_hex(STAGING_HEX)).expect("valid staging params")
+    ServerPublicParams::deserialize(&STAGING_BYTES).expect("valid staging params")
 });
 
 impl ServerPublicParams {
