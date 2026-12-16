@@ -24,7 +24,7 @@ ctr = { version = "0.10.1", optional = true }
 curve25519-dalek = "5.1"
 hkdf = "0.13"
 hmac = "0.13"
-libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["kyber", "mlkem1024"] }
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["kyber", "mlkem1024", "mlkem768", "incremental"] }
 log = "^0.4"
 prost = { version = "0.14", default-features = false, features = ["derive"] }
 rand = "0.10"
@@ -45,3 +45,5 @@ zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 libsignal-core = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 poksho = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 zkcredential = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
+# libsignal's SPQR, the exact tag that release pins, as an oracle for the braid and its state format.
+spqr = { git = "https://github.com/signalapp/SparsePostQuantumRatchet.git", tag = "v1.7.0" }

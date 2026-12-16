@@ -19,6 +19,9 @@ pub mod sealed_sender;
 mod sender_keys;
 mod service_id;
 mod session;
+// Wired into v4 sessions by the next commit.
+#[allow(dead_code)]
+mod spqr;
 mod state;
 mod store;
 #[cfg(feature = "zkgroup")]
