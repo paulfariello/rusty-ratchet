@@ -2,12 +2,14 @@
 
 mod error;
 pub mod group_params;
+pub mod group_send_endorsement;
 pub mod poksho;
 pub mod profile_key;
 pub mod profile_key_commitment;
 pub mod profile_key_encryption;
 pub mod server_params;
 pub mod sho;
+pub mod timestamp;
 pub mod uid_encryption;
 mod wire;
 pub mod zkcredential;
@@ -17,8 +19,13 @@ pub use group_params::{
     GroupIdentifier, GroupMasterKey, GroupPublicParams, GroupSecretParams, ProfileKeyCiphertext,
     UuidCiphertext,
 };
+pub use group_send_endorsement::{
+    EndorsementRootKeyPair, GroupSendDerivedKeyPair, GroupSendEndorsement, GroupSendEndorsements,
+    GroupSendEndorsementsResponse, GroupSendFullToken, GroupSendToken,
+};
 pub use profile_key::{ProfileKey, ProfileKeyCommitment, ProfileKeyVersion};
 pub use server_params::ServerPublicParams;
+pub use timestamp::{Timestamp, SECONDS_PER_DAY};
 
 #[cfg(test)]
 mod oracle;

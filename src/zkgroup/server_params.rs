@@ -9,6 +9,7 @@ use super::error::{Error, Result};
 use super::poksho;
 use super::wire::{public_bytes, wire_struct, Reserved};
 use super::zkcredential::credentials::CredentialPublicKey;
+use super::zkcredential::endorsements::RootPublicKey;
 
 pub const SERVER_PUBLIC_PARAMS_LEN: usize = 673;
 pub const SIGNATURE_LEN: usize = 64;
@@ -83,7 +84,7 @@ pub struct ServerPublicParams {
     pub(crate) expiring_profile_key_credentials_public_key: LegacyCredentialPublicKey,
     pub(crate) auth_credentials_with_pni_public_key: LegacyCredentialPublicKey,
     pub(crate) generic_credential_public_key: CredentialPublicKey,
-    pub(crate) endorsement_public_key: RistrettoPoint,
+    pub(crate) endorsement_public_key: RootPublicKey,
 }
 
 wire_struct!(ServerPublicParams {
@@ -152,7 +153,7 @@ impl ServerPublicParams {
     }
 
     /// Root key group send endorsements are derived from.
-    pub fn endorsement_public_key(&self) -> RistrettoPoint {
+    pub fn endorsement_public_key(&self) -> RootPublicKey {
         self.endorsement_public_key
     }
 

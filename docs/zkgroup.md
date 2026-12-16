@@ -16,10 +16,13 @@ who they are.
 | `zkcredential::credentials` | System params, `CredentialKeyPair<Mode>`, `CredentialPublicKey`, `Credential` | `zkcredential::credentials` |
 | `zkcredential::issuance` | Non-blind issuance (`IssuanceStatement`: `issue`, `receive`) | `zkcredential::issuance` |
 | `zkcredential::presentation` | Presentation proofs (`PresentationProver`, `PresentationVerifier`) | `zkcredential::presentation` |
+| `zkcredential::endorsements` | 3HashSDHI endorsements: root and derived keys, batch issuance with one proof, combine/remove, tokens | `zkcredential::endorsements` |
+| `timestamp` | `Timestamp` (epoch seconds), default expiration and client-side expiration bounds | `zkgroup::common::simple_types::Timestamp`, `zkgroup::api::endorsement_expiration` |
 | `uid_encryption` | ACI/PNI encryption domain (Lizard-encoded UUID) | `zkgroup::crypto::{uid_struct, uid_encryption}` |
 | `profile_key_encryption`, `profile_key_commitment`, `profile_key` | Profile key encryption, commitment, version, access key | `zkgroup::crypto::profile_key_*`, `zkgroup::api::profiles` |
 | `group_params` | Master key → secret/public params, `UuidCiphertext`, `ProfileKeyCiphertext`, blob encryption | `zkgroup::api::groups` |
 | `server_params` | `ServerPublicParams` (production and staging embedded), notary signatures | `zkgroup::api::server_params` |
+| `group_send_endorsement` | Group send endorsements and the `Group-Send-Token` (ADR 0009) | `zkgroup::api::groups::group_send_endorsement` |
 
 ## Adding a credential kind
 
@@ -34,20 +37,39 @@ it. Builder misuse (unsupported attribute counts, one key ID bound to two keys) 
   `UidStruct`s and the redemption time as a public attribute. Receive = `IssuanceStatement::receive`;
   present = `PresentationProver` with both UIDs encrypted under the group's `uid_enc_key_pair`. Add `src/zkgroup/auth_credential.rs`, plus the server side (issue, verify)
   for the fake server once `ServerSecretParams` exists.
-- **Group send endorsements**: needs `zkcredential::endorsements` (not written yet) and
-  `ServerPublicParams::endorsement_public_key()`; the endorsed attribute is the member's
-  `UuidCiphertext`. Add `src/zkgroup/zkcredential/endorsements.rs` and
-  `src/zkgroup/group_send_endorsement.rs`.
 - **Expiring profile key credential** (needed to accept invitations and join by link): the
   pre-zkcredential construction (`zkgroup::crypto::{credentials, proofs,
   profile_key_credential_request}`), keyed by
   `ServerPublicParams::expiring_profile_key_credentials_public_key()`.
+
+## Group send endorsements
+
+The group server returns a `GroupSendEndorsementsResponse` with the group state. A member checks
+it against every member (itself included) and the server's `endorsement_public_key()`, then
+builds the `Group-Send-Token` header (base64 of the serialized full token) for a multi-recipient
+send:
+
+```rust
+let endorsements = response.receive(&members, now, &group_secret_params,
+    ServerPublicParams::production().endorsement_public_key())?;
+let token = endorsements.full_token_for(&recipients, &group_secret_params)?;
+let header = base64(token.serialize());
+```
+
+`receive` rejects expirations that are not day-aligned or not between two hours and seven days
+away. Store the per-member endorsements and the expiration (`GroupSendEndorsements::new` rebuilds
+them) and fetch new ones before `expiration()`. The server side (`EndorsementRootKeyPair`,
+`GroupSendDerivedKeyPair::for_expiration`, `issue`, `GroupSendFullToken::verify`) is there for
+test servers.
 
 ## Testing
 
 - Unit tests re-express libsignal's published vectors (poksho SHO and proof vectors, system
   parameter bytes, UID and profile key ciphertexts, profile key versions, access keys, the group
   identifier, blob ciphertexts, the server signature) and parse Signal's real params.
+- Endorsements are compared with libsignal for root and derived keys, issued responses, received
+  endorsements, tokens of single, combined and reduced endorsements, default expirations and the
+  expiration bounds, plus cross-verification both ways.
 - `src/zkgroup/oracle.rs` runs randomised comparisons against libsignal v0.109.3 (`zkgroup`,
   `zkcredential`, `poksho`): identical bytes for the same inputs, and cross-verification.
   Credential flows cover fixed and random shapes: one to three encrypted attributes in the real

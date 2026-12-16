@@ -739,3 +739,315 @@ mod credential_flows {
         );
     }
 }
+
+mod endorsements {
+    use curve25519_dalek::ristretto::RistrettoPoint;
+    use rand::{rng, RngExt};
+
+    use super::{random_bytes, random_groups, random_scalar, random_service_id, ROUNDS};
+    use crate::zkgroup::sho::{ShoApi, ShoExt, ShoHmacSha256, ShoSha256};
+    use crate::zkgroup::timestamp::SECONDS_PER_DAY;
+    use crate::zkgroup::wire::{deserialize, serialize};
+    use crate::zkgroup::zkcredential::endorsements::{
+        ClientDecryptionKey, DerivedKeyPair, Endorsement, EndorsementResponse, RootKeyPair,
+    };
+    use crate::zkgroup::{
+        EndorsementRootKeyPair, GroupSendDerivedKeyPair, GroupSendEndorsement,
+        GroupSendEndorsementsResponse, ServerPublicParams, Timestamp,
+    };
+    use ::poksho::ShoApi as _;
+    use ::zkcredential::endorsements as theirs;
+    use ::zkgroup::groups as their_groups;
+
+    fn tag_infos(label: &[u8]) -> (ShoHmacSha256, ::poksho::ShoHmacSha256) {
+        let mut ours = ShoHmacSha256::new(b"oracle tag");
+        ours.absorb_and_ratchet(label);
+        let mut theirs = ::poksho::ShoHmacSha256::new(b"oracle tag");
+        theirs.absorb_and_ratchet(label);
+        (ours, theirs)
+    }
+
+    fn random_points(count: usize) -> Vec<RistrettoPoint> {
+        let mut sho = ShoSha256::new(&random_bytes(16));
+        sho.ratchet();
+        (0..count).map(|_| sho.get_point()).collect()
+    }
+
+    #[test]
+    fn endorsement_primitives_match_zkcredential() {
+        for _ in 0..ROUNDS {
+            let root_randomness: [u8; 32] = rng().random();
+            let issue_randomness: [u8; 32] = rng().random();
+            let label = random_bytes(rng().random_range(0..40));
+            let points = random_points(rng().random_range(1..12));
+            let blinding = random_scalar();
+            let blinded: Vec<RistrettoPoint> = points.iter().map(|p| blinding * p).collect();
+
+            let root = RootKeyPair::generate(root_randomness);
+            let their_root = theirs::ServerRootKeyPair::generate(root_randomness);
+            assert_eq!(serialize(&root), ::zkgroup::serialize(&their_root));
+            assert_eq!(
+                serialize(&root.public_key()),
+                ::zkgroup::serialize(their_root.public_key())
+            );
+
+            let (mut our_tag, their_tag) = tag_infos(&label);
+            let key = root.derive(&mut our_tag.clone());
+            let their_key = their_root.derive_key(their_tag.clone());
+            assert_eq!(serialize(&key), ::zkgroup::serialize(&their_key));
+            let parsed: DerivedKeyPair =
+                deserialize(&::zkgroup::serialize(&their_key), "key").unwrap();
+            assert_eq!(parsed, key);
+            let public = root.public_key().derive(&mut our_tag);
+            let their_public = their_root.public_key().derive_key(their_tag);
+
+            let response = EndorsementResponse::issue(&blinded, &key, issue_randomness).unwrap();
+            let their_response = theirs::EndorsementResponse::issue(
+                blinded.iter().copied(),
+                &their_key,
+                issue_randomness,
+            );
+            assert_eq!(serialize(&response), ::zkgroup::serialize(&their_response));
+
+            let their_bytes = ::zkgroup::serialize(&their_response);
+            let received = deserialize::<EndorsementResponse>(&their_bytes, "response")
+                .unwrap()
+                .receive(&blinded, &public)
+                .unwrap();
+            let their_received =
+                ::zkgroup::deserialize::<theirs::EndorsementResponse>(&serialize(&response))
+                    .unwrap()
+                    .receive(blinded.iter().copied(), &their_public)
+                    .unwrap();
+
+            let client_key = ClientDecryptionKey::from_blinding_scalar(blinding);
+            let their_client_key = theirs::ClientDecryptionKey::from_blinding_scalar(blinding);
+            for ((ours, their), point) in received
+                .iter()
+                .zip(&their_received.decompressed)
+                .zip(&points)
+            {
+                let token = ours.to_token(&client_key);
+                assert_eq!(&token[..], &*their.to_token(&their_client_key));
+                their_key.verify(point, &token).unwrap();
+            }
+            let count = rng().random_range(0..=points.len());
+            let combined = Endorsement::combine(received[..count].iter().copied());
+            let their_combined =
+                theirs::Endorsement::combine(their_received.decompressed[..count].iter().copied());
+            let token = combined.to_token(&client_key);
+            assert_eq!(&token[..], &*their_combined.to_token(&their_client_key));
+            let sum: RistrettoPoint = points[..count].iter().sum();
+            key.verify(&sum, &their_combined.to_token(&their_client_key))
+                .unwrap();
+            their_key.verify(&sum, &token).unwrap();
+        }
+    }
+
+    fn their_time(time: Timestamp) -> ::zkgroup::Timestamp {
+        ::zkgroup::Timestamp::from_epoch_seconds(time.epoch_seconds())
+    }
+
+    fn random_now() -> Timestamp {
+        Timestamp::from_epoch_seconds(rng().random_range(1_600_000_000..2_000_000_000))
+    }
+
+    #[test]
+    fn default_expirations_match_zkgroup() {
+        for _ in 0..ROUNDS * 4 {
+            let now = random_now();
+            assert_eq!(
+                GroupSendEndorsementsResponse::default_expiration(now).epoch_seconds(),
+                their_groups::GroupSendEndorsementsResponse::default_expiration(their_time(now))
+                    .epoch_seconds()
+            );
+        }
+    }
+
+    #[test]
+    fn group_send_endorsements_match_zkgroup() {
+        for _ in 0..ROUNDS / 2 {
+            let server = ::zkgroup::ServerSecretParams::generate(rng().random());
+            let server_public = ::zkgroup::serialize(&server.get_public_params());
+            let root = EndorsementRootKeyPair::deserialize(&::zkgroup::serialize(
+                &server.get_endorsement_root_key_pair(),
+            ))
+            .unwrap();
+            let root_public = ServerPublicParams::deserialize(&server_public)
+                .unwrap()
+                .endorsement_public_key();
+            assert_eq!(root.public_key(), root_public);
+            let (group, their_group) = random_groups();
+            let (members, their_members): (Vec<_>, Vec<_>) = (0..rng().random_range(1..10))
+                .map(|_| random_service_id())
+                .unzip();
+            let ciphertexts: Vec<_> = members
+                .iter()
+                .map(|m| group.encrypt_service_id(*m))
+                .collect();
+            let their_ciphertexts: Vec<_> = their_members
+                .iter()
+                .map(|m| their_group.encrypt_service_id(*m))
+                .collect();
+
+            let now = random_now();
+            let expiration = GroupSendEndorsementsResponse::default_expiration(now);
+            let key = GroupSendDerivedKeyPair::for_expiration(expiration, &root);
+            let their_key = their_groups::GroupSendDerivedKeyPair::for_expiration(
+                their_time(expiration),
+                &server,
+            );
+            assert_eq!(key.serialize(), ::zkgroup::serialize(&their_key));
+
+            let randomness: [u8; 32] = rng().random();
+            let response =
+                GroupSendEndorsementsResponse::issue(&ciphertexts, &key, randomness).unwrap();
+            let their_response = their_groups::GroupSendEndorsementsResponse::issue(
+                their_ciphertexts.iter().copied(),
+                &their_key,
+                randomness,
+            );
+            assert_eq!(response.serialize(), ::zkgroup::serialize(&their_response));
+
+            let parsed =
+                GroupSendEndorsementsResponse::deserialize(&::zkgroup::serialize(&their_response))
+                    .unwrap();
+            let by_id = parsed
+                .receive_with_service_ids(&members, now, &group, root_public)
+                .unwrap();
+            let by_ciphertext = parsed
+                .receive_with_ciphertexts(&ciphertexts, now, root_public)
+                .unwrap();
+            assert_eq!(by_id, by_ciphertext);
+            let their_params: ::zkgroup::ServerPublicParams =
+                ::zkgroup::deserialize(&server_public).unwrap();
+            let theirs_received = ::zkgroup::deserialize::<
+                their_groups::GroupSendEndorsementsResponse,
+            >(&response.serialize())
+            .unwrap()
+            .receive_with_service_ids(
+                their_members.clone(),
+                their_time(now),
+                &their_group,
+                &their_params,
+            )
+            .unwrap();
+            for (ours, their) in by_id.iter().zip(&theirs_received) {
+                assert_eq!(ours.serialize(), ::zkgroup::serialize(&their.compressed));
+                assert_eq!(ours.serialize(), ::zkgroup::serialize(&their.decompressed));
+                let parsed: GroupSendEndorsement =
+                    GroupSendEndorsement::deserialize(&::zkgroup::serialize(&their.compressed))
+                        .unwrap();
+                assert_eq!(&parsed, ours);
+            }
+
+            let subset: Vec<usize> = (0..members.len())
+                .filter(|_| rng().random_bool(0.6))
+                .collect();
+            let recipients: Vec<_> = subset.iter().map(|&i| members[i]).collect();
+            let their_recipients: Vec<_> = subset.iter().map(|&i| their_members[i]).collect();
+            let token = GroupSendEndorsement::combine(subset.iter().map(|&i| by_id[i]))
+                .to_full_token(&group, response.expiration());
+            let their_token = their_groups::GroupSendEndorsement::combine(
+                subset.iter().map(|&i| theirs_received[i].decompressed),
+            )
+            .to_token(their_group)
+            .into_full_token(their_response.expiration());
+            assert_eq!(token.serialize(), ::zkgroup::serialize(&their_token));
+
+            let all = GroupSendEndorsement::combine(by_id.iter().copied());
+            let removed = subset
+                .iter()
+                .fold(all, |acc, &i| acc.remove(&by_id[i]))
+                .to_token(&group);
+            let their_removed = subset
+                .iter()
+                .fold(
+                    their_groups::GroupSendEndorsement::combine(
+                        theirs_received.iter().map(|r| r.decompressed),
+                    ),
+                    |acc, &i| acc.remove(&theirs_received[i].decompressed),
+                )
+                .to_token(their_group);
+            assert_eq!(removed.serialize(), ::zkgroup::serialize(&their_removed));
+
+            ::zkgroup::deserialize::<their_groups::GroupSendFullToken>(&token.serialize())
+                .unwrap()
+                .verify(their_recipients.clone(), their_time(now), &their_key)
+                .unwrap();
+            crate::zkgroup::GroupSendFullToken::deserialize(&::zkgroup::serialize(&their_token))
+                .unwrap()
+                .verify(&recipients, now, &key)
+                .unwrap();
+            let late = expiration.checked_add_seconds(1).unwrap();
+            assert!(token.verify(&recipients, late, &key).is_err());
+            assert!(their_token
+                .verify(their_recipients, their_time(late), &their_key)
+                .is_err());
+        }
+    }
+
+    #[test]
+    fn expiration_checks_match_zkgroup() {
+        let server = ::zkgroup::ServerSecretParams::generate(rng().random());
+        let their_params = server.get_public_params();
+        let root = EndorsementRootKeyPair::deserialize(&::zkgroup::serialize(
+            &server.get_endorsement_root_key_pair(),
+        ))
+        .unwrap();
+        let (group, their_group) = random_groups();
+        let (member, their_member) = random_service_id();
+        let ciphertext = group.encrypt_service_id(member);
+        let their_ciphertext = their_group.encrypt_service_id(their_member);
+        let accepted = |now: Timestamp, expiration: Timestamp| {
+            let key = GroupSendDerivedKeyPair::for_expiration(expiration, &root);
+            let ours = GroupSendEndorsementsResponse::issue(&[ciphertext], &key, [7; 32])
+                .unwrap()
+                .receive_with_service_ids(&[member], now, &group, root.public_key())
+                .is_ok();
+            let their_key = their_groups::GroupSendDerivedKeyPair::for_expiration(
+                their_time(expiration),
+                &server,
+            );
+            let theirs = their_groups::GroupSendEndorsementsResponse::issue(
+                [their_ciphertext],
+                &their_key,
+                [7; 32],
+            )
+            .receive_with_service_ids(
+                vec![their_member],
+                their_time(now),
+                &their_group,
+                &their_params,
+            )
+            .is_ok();
+            assert_eq!(ours, theirs, "now {now:?}, expiration {expiration:?}");
+        };
+        let expiration = Timestamp::from_epoch_seconds(1_681_344_000 + 2 * SECONDS_PER_DAY);
+        let seconds = expiration.epoch_seconds();
+        for remaining in [
+            0,
+            1,
+            7_199,
+            7_200,
+            86_400,
+            7 * SECONDS_PER_DAY,
+            7 * SECONDS_PER_DAY + 1,
+        ] {
+            accepted(
+                Timestamp::from_epoch_seconds(seconds - remaining),
+                expiration,
+            );
+        }
+        accepted(Timestamp::from_epoch_seconds(seconds + 1), expiration);
+        for _ in 0..ROUNDS {
+            let now =
+                Timestamp::from_epoch_seconds(seconds - rng().random_range(0..9 * SECONDS_PER_DAY));
+            let misaligned = rng().random_bool(0.2);
+            let candidate = Timestamp::from_epoch_seconds(
+                seconds + u64::from(misaligned) * rng().random_range(1..1000),
+            );
+            accepted(now, candidate);
+        }
+    }
+}

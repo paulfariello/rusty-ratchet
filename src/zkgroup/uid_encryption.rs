@@ -31,7 +31,7 @@ impl UidStruct {
         }
     }
 
-    fn calc_m1(service_id: ServiceId) -> RistrettoPoint {
+    pub(crate) fn calc_m1(service_id: ServiceId) -> RistrettoPoint {
         let mut seed = ShoHmacSha256::new(b"Signal_ZKGroup_20200424_UID_CalcM1");
         seed.absorb_and_ratchet(&service_id.binary());
         seed.get_point()
