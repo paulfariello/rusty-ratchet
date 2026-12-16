@@ -34,7 +34,8 @@ pub enum Error {
         policy: ProtocolPolicy,
         version: u32,
     },
-    Store(String),
+    /// A [`crate::CryptoStore`] or `SenderKeyStore` failure, built with [`Error::store`].
+    Store(BoxError),
     InvalidFingerprint(&'static str),
     FingerprintVersionMismatch {
         theirs: u32,
@@ -49,7 +50,19 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The source a store failure carries: any error the storage layer raised.
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
 impl Error {
+    /// Wraps a storage failure. A crate error that went through the storage layer, such as
+    /// an undecodable record, comes back as itself so callers can still match on it.
+    pub fn store(err: impl Into<BoxError>) -> Self {
+        match err.into().downcast::<Self>() {
+            Ok(err) => *err,
+            Err(err) => Self::Store(err),
+        }
+    }
+
     /// The pairwise failures Signal clients answer with a retry request and a session reset.
     pub fn is_missing_session(&self) -> bool {
         matches!(self, Self::SessionNotFound(_) | Self::NoMatchingSession(_))
@@ -121,12 +134,66 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Store(err) => Some(err.as_ref()),
+            _ => None,
+        }
+    }
+}
 
-impl From<anyhow::Error> for Error {
-    /// Keeps decode errors raised under the storage layer distinguishable from I/O failures.
-    fn from(err: anyhow::Error) -> Self {
-        err.downcast::<Self>()
-            .unwrap_or_else(|err| Self::Store(format!("{err:#}")))
+impl From<BoxError> for Error {
+    fn from(err: BoxError) -> Self {
+        Self::store(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[derive(Debug)]
+    struct Disk;
+
+    impl fmt::Display for Disk {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "disk full")
+        }
+    }
+
+    impl std::error::Error for Disk {}
+
+    #[test]
+    fn store_failures_keep_their_source() {
+        let err = Error::store(Disk);
+        assert_eq!(err.to_string(), "store failure: disk full");
+        assert!(err.source().unwrap().downcast_ref::<Disk>().is_some());
+    }
+
+    #[test]
+    fn store_failures_accept_plain_messages() {
+        assert_eq!(
+            Error::store("unknown pre key 7").to_string(),
+            "store failure: unknown pre key 7"
+        );
+    }
+
+    #[test]
+    fn crate_errors_raised_under_a_store_are_not_rewrapped() {
+        assert!(matches!(
+            Error::store(Error::InvalidState("undecodable")),
+            Error::InvalidState("undecodable")
+        ));
+        let boxed: Box<dyn std::error::Error + Send + Sync> = Box::new(Error::BadMac);
+        assert!(matches!(Error::from(boxed), Error::BadMac));
+    }
+
+    #[test]
+    fn errors_cross_threads() {
+        fn assert_send_sync<T: Send + Sync + 'static>() {}
+        assert_send_sync::<Error>();
     }
 }

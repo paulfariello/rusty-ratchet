@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn local_faults_are_logged_louder_than_rejected_input() {
         assert_eq!(failure_level(&Error::InvalidState("x")), log::Level::Warn);
-        assert_eq!(failure_level(&Error::Store("x".into())), log::Level::Warn);
+        assert_eq!(failure_level(&Error::store("x")), log::Level::Warn);
         assert_eq!(failure_level(&Error::BadMac), log::Level::Debug);
         assert_eq!(
             failure_level(&Error::InvalidMessage("bad padding")),

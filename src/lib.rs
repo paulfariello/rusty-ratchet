@@ -33,7 +33,7 @@ pub use cipher::{
 };
 pub use curve::{KeyPair, PrivateKey, PublicKey};
 pub use decryption_error::{CiphertextMessageType, DecryptionErrorMessage, PlaintextContent};
-pub use error::{Error, Result};
+pub use error::{BoxError, Error, Result};
 pub use fingerprint::{
     DisplayableFingerprint, Fingerprint, ScannableFingerprint, SAFETY_NUMBER_ITERATIONS,
     SAFETY_NUMBER_VERSION,

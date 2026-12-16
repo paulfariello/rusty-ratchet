@@ -7,7 +7,7 @@ use super::state::{
 };
 
 fn no_kyber_pre_keys() -> Error {
-    Error::Store("this store keeps no kyber pre keys".to_string())
+    Error::store("this store keeps no kyber pre keys")
 }
 
 pub trait CryptoStore {

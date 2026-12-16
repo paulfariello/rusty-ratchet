@@ -95,7 +95,7 @@ struct MemStore {
 }
 
 fn store_err(what: &str) -> Error {
-    Error::Store(what.to_string())
+    Error::store(what.to_string())
 }
 
 impl CryptoStore for MemStore {
