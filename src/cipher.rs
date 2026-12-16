@@ -9,20 +9,17 @@ use super::address::{PreKeyId, ProtocolAddress};
 use super::curve::{KeyPair, PublicKey};
 use super::error::{Error, Result};
 use super::message::{CiphertextMessage, PreKeyMessage, RatchetMessage, CURRENT_VERSION};
-use super::ratchet::{ChainKey, MessageKeys, RootKey};
+use super::ratchet::{ChainKey, RootKey};
 use super::session::process_prekey;
 use super::state::{SessionRecord, SessionState, MAX_FORWARD_JUMPS, MAX_MESSAGE_KEYS};
 use super::store::CryptoStore;
 
-fn aes_cbc_encrypt(keys: &MessageKeys, plaintext: &[u8]) -> Vec<u8> {
-    cbc::Encryptor::<Aes256>::new_from_slices(&*keys.cipher_key, &*keys.iv)
-        .expect("message keys have fixed lengths")
-        .encrypt_padded_vec::<Pkcs7>(plaintext)
+pub(crate) fn aes_cbc_encrypt(key: &[u8; 32], iv: &[u8; 16], plaintext: &[u8]) -> Vec<u8> {
+    cbc::Encryptor::<Aes256>::new(key.into(), iv.into()).encrypt_padded_vec::<Pkcs7>(plaintext)
 }
 
-fn aes_cbc_decrypt(keys: &MessageKeys, ciphertext: &[u8]) -> Result<Vec<u8>> {
-    cbc::Decryptor::<Aes256>::new_from_slices(&*keys.cipher_key, &*keys.iv)
-        .expect("message keys have fixed lengths")
+pub(crate) fn aes_cbc_decrypt(key: &[u8; 32], iv: &[u8; 16], ciphertext: &[u8]) -> Result<Vec<u8>> {
+    cbc::Decryptor::<Aes256>::new(key.into(), iv.into())
         .decrypt_padded_vec::<Pkcs7>(ciphertext)
         .map_err(|_| Error::InvalidMessage("bad padding"))
 }
@@ -52,7 +49,7 @@ pub fn message_encrypt<S: CryptoStore>(
     let local_identity = state.local_identity_key()?;
     let their_identity = state.remote_identity_key()?;
 
-    let ciphertext = aes_cbc_encrypt(&message_keys, plaintext);
+    let ciphertext = aes_cbc_encrypt(&message_keys.cipher_key, &message_keys.iv, plaintext);
     let message = RatchetMessage::new(
         version,
         &*message_keys.mac_key,
@@ -277,7 +274,7 @@ fn authenticate<R: CryptoRng + Rng>(
     if !message.verify_mac(&their_identity, &our_identity, &*message_keys.mac_key) {
         return Err(Error::BadMac);
     }
-    let plaintext = aes_cbc_decrypt(&message_keys, message.body())?;
+    let plaintext = aes_cbc_decrypt(&message_keys.cipher_key, &message_keys.iv, message.body())?;
 
     Ok(Verified {
         ratchet_step,

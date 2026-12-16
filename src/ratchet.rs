@@ -12,7 +12,11 @@ use super::identity::{IdentityKey, IdentityKeyPair};
 const MESSAGE_KEY_SEED: u8 = 0x01;
 const CHAIN_KEY_SEED: u8 = 0x02;
 
-fn hkdf<const N: usize>(salt: Option<&[u8]>, ikm: &[u8], info: &[u8]) -> Zeroizing<[u8; N]> {
+pub(crate) fn hkdf<const N: usize>(
+    salt: Option<&[u8]>,
+    ikm: &[u8],
+    info: &[u8],
+) -> Zeroizing<[u8; N]> {
     let mut okm = Zeroizing::new([0u8; N]);
     Hkdf::<Sha256>::new(salt, ikm)
         .expand(info, &mut *okm)
@@ -20,7 +24,7 @@ fn hkdf<const N: usize>(salt: Option<&[u8]>, ikm: &[u8], info: &[u8]) -> Zeroizi
     okm
 }
 
-fn hmac(key: &[u8], seed: u8) -> Zeroizing<[u8; 32]> {
+pub(crate) fn hmac(key: &[u8], seed: u8) -> Zeroizing<[u8; 32]> {
     let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(&[seed]);
     Zeroizing::new(mac.finalize().into_bytes().into())
