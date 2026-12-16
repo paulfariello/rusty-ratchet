@@ -8,16 +8,19 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
 ## Layout
 - `src/lib.rs` — public API (re-exports only).
 - `src/{curve,identity,address,message,proto,ratchet,session,state,store,cipher,error,fingerprint}.rs` — protocol code.
+- `src/sealed_sender/` — feature `sealed-sender`: certificates, v1 and v2 envelopes (ADR 0004).
 - `src/interop/` — `#[cfg(test)]` oracle tests against libsignal v0.20 (cross conversations,
   golden fixtures in `src/fixtures/`, wire layout, hostile inputs, limits) and against a recent
-  libsignal (`libsignal_protocol_recent`, ADR 0003) for newer primitives such as safety numbers.
+  libsignal (`libsignal_protocol_recent`, ADR 0003) for newer primitives such as safety numbers
+  and sealed sender.
 
 ## Rules
 - TDD: write the failing test first. Every new primitive must pass a libsignal oracle test before merge.
 - libsignal is a **dev-dependency oracle only**, never a runtime dependency. Never copy libsignal
   (AGPL) or other GPL Signal code; write from the public specifications.
 - Comments: default to none; only *why*, never *what*. No banners, no TODO without an owner.
-- Run `pre-commit run --all-files` and `cargo test` before every commit.
+- Run `pre-commit run --all-files` and `cargo test` (default features) before every commit;
+  the hooks build and test with `--all-features`.
 - Conventional Commits; allowed types: feat, fix, build, chore, config, doc, test, refactor. First
   line says what, body says why (concise).
 - Commit with `git commit --no-gpg-sign`, ending with the trailer

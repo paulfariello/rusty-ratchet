@@ -12,20 +12,23 @@ Implemented today:
 - Safety numbers: numeric fingerprints (60-digit display and scannable protobuf), ACI based as
   current Signal clients compute them
 - A `CryptoStore` trait for identity, session and pre-key persistence
+- Sealed sender (feature `sealed-sender`): server and sender certificates validated against
+  caller-configured trust roots, v1 envelopes, v2 multi-recipient messages (encrypt, fan-out
+  parsing, single-recipient decrypt)
 
-Planned (see `docs/adr/`): PQXDH and SPQR, message v4, sender keys, sealed sender v1/v2 and
-zkgroup. Heavy optional parts sit behind the `zkgroup`, `sealed-sender` and
-`sender-keys` cargo features (declared, empty for now).
+Planned (see `docs/adr/`): PQXDH and SPQR, message v4, sender keys and zkgroup. Heavy optional
+parts sit behind the `zkgroup`, `sealed-sender` and `sender-keys` cargo features.
 
 ## Testing
 
 ```sh
-cargo test
+cargo test --all-features
 ```
 
 Every primitive is checked against libsignal used only as a dev-dependency oracle: v0.20 for the
-OMEMO session core, a recent release for newer primitives (ADR 0003). Randomised cross
-conversations in both directions, golden wire fixtures and hostile inputs.
+OMEMO session core (randomised cross conversations in both directions, golden wire fixtures and
+hostile inputs), a recent release for newer primitives and formats Signal changed since (safety
+numbers, sealed sender v2, ADR 0003).
 
 `docs/omemo-crypto.md` records how the implementation was written and verified.
 
