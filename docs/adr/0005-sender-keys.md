@@ -32,8 +32,9 @@ KDF labels, limits and record rules did not change.
   - Creating a distribution with an empty stored record makes a new chain instead of failing.
   - An undecodable stored record is replaced when a distribution is processed, like
     `load_session_or_default`; decrypt still fails on it.
-  - Errors reuse existing variants: a missing record or chain is `SessionNotFound`, an old
-    iteration `DuplicateMessage`, a too far one `TooFarAhead`.
+  - Errors reuse existing variants: an old iteration is `DuplicateMessage`, a too far one
+    `TooFarAhead`. A missing record or chain was `SessionNotFound`; ADR 0012 made it
+    `NoSenderKeyState`.
   - Chain seeds, signing private keys and skipped key seeds are wiped when a state is dropped.
 
 ## Consequences
