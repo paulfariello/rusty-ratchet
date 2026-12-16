@@ -48,6 +48,17 @@ impl PublicKey {
         out
     }
 
+    /// Below 2^255 - 19 and in the prime order subgroup; libsignal requires it of PQXDH base keys.
+    pub fn is_canonical(&self) -> bool {
+        let k = &self.0;
+        let reduced = k[31] & 0x80 == 0
+            && !(k[0] >= 0u8.wrapping_sub(19) && k[1..31] == [0xFF; 30] && k[31] == 0x7F);
+        reduced
+            && MontgomeryPoint(*k)
+                .to_edwards(0)
+                .is_some_and(|point| point.is_torsion_free())
+    }
+
     /// Accepts signatures whose sign bit travels in the top bit of the last byte,
     /// as produced by libsignal-protocol-java based clients.
     pub fn verify_signature(&self, message: &[u8], signature: &[u8]) -> bool {

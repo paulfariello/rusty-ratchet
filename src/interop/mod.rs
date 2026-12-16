@@ -1,7 +1,7 @@
 //! This crate's implementation is checked against libsignal as an oracle: every
 //! scenario runs with each pairing of the two implementations.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::TryFrom;
 
 use futures::executor::block_on;
@@ -20,6 +20,8 @@ mod golden;
 mod hostile;
 mod kem;
 mod limits;
+mod pq;
+mod pq_hostile;
 #[cfg(feature = "sealed-sender")]
 mod sealed_sender;
 #[cfg(feature = "sender-keys")]
@@ -86,6 +88,8 @@ struct MemStore {
     sessions: HashMap<String, Vec<u8>>,
     pre_keys: HashMap<u32, Vec<u8>>,
     signed_pre_keys: HashMap<u32, Vec<u8>>,
+    kyber_pre_keys: HashMap<u32, (Vec<u8>, native::KyberPreKeyKind)>,
+    last_resort_uses: HashSet<(u32, u32, [u8; 33])>,
 }
 
 fn store_err(what: &str) -> Error {
@@ -173,6 +177,49 @@ impl CryptoStore for MemStore {
         self.signed_pre_keys
             .insert(record.id.into(), record.serialize());
         Ok(())
+    }
+
+    fn get_kyber_pre_key(&self, id: native::KyberPreKeyId) -> Result<native::KyberPreKeyRecord> {
+        self.kyber_pre_keys
+            .get(&u32::from(id))
+            .ok_or_else(|| store_err("kyber pre key not found"))
+            .and_then(|(bytes, _)| native::KyberPreKeyRecord::deserialize(bytes))
+    }
+
+    fn save_kyber_pre_key(
+        &mut self,
+        record: &native::KyberPreKeyRecord,
+        kind: native::KyberPreKeyKind,
+    ) -> Result<()> {
+        self.kyber_pre_keys
+            .insert(record.id.into(), (record.serialize(), kind));
+        Ok(())
+    }
+
+    fn mark_kyber_pre_key_used(
+        &mut self,
+        id: native::KyberPreKeyId,
+        signed_pre_key_id: native::SignedPreKeyId,
+        base_key: &native::PublicKey,
+    ) -> Result<()> {
+        let id = u32::from(id);
+        match self.kyber_pre_keys.get(&id) {
+            Some((_, native::KyberPreKeyKind::OneTime)) => {
+                self.kyber_pre_keys.remove(&id);
+                Ok(())
+            }
+            Some((_, native::KyberPreKeyKind::LastResort)) => {
+                let use_ = (id, signed_pre_key_id.into(), base_key.serialize());
+                if self.last_resort_uses.insert(use_) {
+                    Ok(())
+                } else {
+                    Err(store_err(
+                        "last resort kyber pre key reused with the same base key",
+                    ))
+                }
+            }
+            None => Err(store_err("kyber pre key not found")),
+        }
     }
 }
 

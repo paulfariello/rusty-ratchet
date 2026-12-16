@@ -1,5 +1,6 @@
-//! Field numbers and declaration order mirror the libsignal v0.20 schemas so
-//! that stored records and wire messages stay byte compatible.
+//! Field numbers and declaration order mirror the libsignal schemas (v0.20 for
+//! v3, v0.91 for the PQXDH additions) so that stored records and wire messages
+//! stay byte compatible.
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct SessionStructure {
@@ -25,6 +26,16 @@ pub struct SessionStructure {
     pub local_registration_id: u32,
     #[prost(bytes = "vec", tag = "13")]
     pub alice_base_key: Vec<u8>,
+    #[prost(message, optional, tag = "14")]
+    pub pending_kyber_pre_key: Option<PendingKyberPreKey>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PendingKyberPreKey {
+    #[prost(uint32, tag = "1")]
+    pub pre_key_id: u32,
+    #[prost(bytes = "vec", tag = "2")]
+    pub ciphertext: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -129,6 +140,10 @@ pub struct PreKeyMessageStructure {
     pub pre_key_id: Option<u32>,
     #[prost(uint32, optional, tag = "6")]
     pub signed_pre_key_id: Option<u32>,
+    #[prost(uint32, optional, tag = "7")]
+    pub kyber_pre_key_id: Option<u32>,
+    #[prost(bytes = "vec", optional, tag = "8")]
+    pub kyber_ciphertext: Option<Vec<u8>>,
     #[prost(bytes = "vec", optional, tag = "2")]
     pub base_key: Option<Vec<u8>>,
     #[prost(bytes = "vec", optional, tag = "3")]

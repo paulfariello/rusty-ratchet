@@ -1,7 +1,14 @@
-use super::address::{PreKeyId, ProtocolAddress, SignedPreKeyId};
+use super::address::{KyberPreKeyId, PreKeyId, ProtocolAddress, SignedPreKeyId};
+use super::curve::PublicKey;
 use super::error::{Error, Result};
 use super::identity::{IdentityKey, IdentityKeyPair};
-use super::state::{PreKeyRecord, SessionRecord, SignedPreKeyRecord};
+use super::state::{
+    KyberPreKeyKind, KyberPreKeyRecord, PreKeyRecord, SessionRecord, SignedPreKeyRecord,
+};
+
+fn no_kyber_pre_keys() -> Error {
+    Error::Store("this store keeps no kyber pre keys".to_string())
+}
 
 pub trait CryptoStore {
     fn get_identity_key_pair(&self) -> Result<IdentityKeyPair>;
@@ -22,6 +29,32 @@ pub trait CryptoStore {
 
     fn get_signed_pre_key(&self, id: SignedPreKeyId) -> Result<SignedPreKeyRecord>;
     fn save_signed_pre_key(&mut self, record: &SignedPreKeyRecord) -> Result<()>;
+
+    /// Kyber pre keys only serve PQXDH, so stores of v3 only callers need not keep them.
+    fn get_kyber_pre_key(&self, _id: KyberPreKeyId) -> Result<KyberPreKeyRecord> {
+        Err(no_kyber_pre_keys())
+    }
+
+    fn save_kyber_pre_key(
+        &mut self,
+        _record: &KyberPreKeyRecord,
+        _kind: KyberPreKeyKind,
+    ) -> Result<()> {
+        Err(no_kyber_pre_keys())
+    }
+
+    /// Called once a PQXDH pre key message authenticated, before its session is
+    /// stored. A one time key must be deleted. A last resort key is kept, but the
+    /// store must remember the triple and fail if it sees it again: that refuses
+    /// a replayed pre key message whose session has since been dropped.
+    fn mark_kyber_pre_key_used(
+        &mut self,
+        _id: KyberPreKeyId,
+        _signed_pre_key_id: SignedPreKeyId,
+        _base_key: &PublicKey,
+    ) -> Result<()> {
+        Err(no_kyber_pre_keys())
+    }
 
     /// Stores keeping both in one record can override it to read that record once.
     fn get_identity_key_pair_and_registration_id(&self) -> Result<(IdentityKeyPair, u32)> {

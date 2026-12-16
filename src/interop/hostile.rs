@@ -55,6 +55,7 @@ fn with_bad_inner_mac(msg: &Msg) -> Msg {
         genuine.registration_id(),
         genuine.pre_key_id(),
         genuine.signed_pre_key_id(),
+        genuine.kyber().cloned(),
         *genuine.base_key(),
         *genuine.identity_key(),
         RatchetMessage::try_from(inner.as_slice()).unwrap(),

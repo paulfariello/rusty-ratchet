@@ -5,22 +5,25 @@ use prost::Message;
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
-use super::address::{PreKeyId, SignedPreKeyId};
+use super::address::{KyberPreKeyId, PreKeyId, SignedPreKeyId};
 use super::curve::PublicKey;
 use super::error::{Error, Result};
 use super::identity::IdentityKey;
 use super::proto;
 
-pub const CURRENT_VERSION: u8 = 3;
+pub const PRE_KYBER_VERSION: u8 = 3;
+pub const KYBER_VERSION: u8 = 4;
 const MAC_LEN: usize = 8;
 
+/// The low nibble is the writer's current version: v3 sessions keep 0x33 as
+/// OMEMO 0.3 peers write it, v4 sessions write 0x44 as libsignal does.
 fn version_byte(version: u8) -> u8 {
-    (version << 4) | CURRENT_VERSION
+    (version << 4) | version
 }
 
 fn check_version(byte: u8) -> Result<u8> {
     let version = byte >> 4;
-    if version == CURRENT_VERSION {
+    if version == PRE_KYBER_VERSION || version == KYBER_VERSION {
         Ok(version)
     } else {
         Err(Error::InvalidMessage("unsupported message version"))
@@ -153,18 +156,28 @@ pub struct PreKeyMessage {
     registration_id: u32,
     pre_key_id: Option<PreKeyId>,
     signed_pre_key_id: SignedPreKeyId,
+    kyber: Option<KyberPayload>,
     base_key: PublicKey,
     identity_key: IdentityKey,
     message: RatchetMessage,
     serialized: Box<[u8]>,
 }
 
+/// The Kyber pre key a v4 session was started with and the (type prefixed) ciphertext for it.
+#[derive(Clone, Debug)]
+pub struct KyberPayload {
+    pub pre_key_id: KyberPreKeyId,
+    pub ciphertext: Box<[u8]>,
+}
+
 impl PreKeyMessage {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         message_version: u8,
         registration_id: u32,
         pre_key_id: Option<PreKeyId>,
         signed_pre_key_id: SignedPreKeyId,
+        kyber: Option<KyberPayload>,
         base_key: PublicKey,
         identity_key: IdentityKey,
         message: RatchetMessage,
@@ -173,6 +186,8 @@ impl PreKeyMessage {
             registration_id: Some(registration_id),
             pre_key_id: pre_key_id.map(u32::from),
             signed_pre_key_id: Some(signed_pre_key_id.into()),
+            kyber_pre_key_id: kyber.as_ref().map(|kyber| kyber.pre_key_id.into()),
+            kyber_ciphertext: kyber.as_ref().map(|kyber| kyber.ciphertext.to_vec()),
             base_key: Some(base_key.serialize().to_vec()),
             identity_key: Some(identity_key.serialize().to_vec()),
             message: Some(message.serialized().to_vec()),
@@ -187,6 +202,7 @@ impl PreKeyMessage {
             registration_id,
             pre_key_id,
             signed_pre_key_id,
+            kyber,
             base_key,
             identity_key,
             message,
@@ -208,6 +224,10 @@ impl PreKeyMessage {
 
     pub fn signed_pre_key_id(&self) -> SignedPreKeyId {
         self.signed_pre_key_id
+    }
+
+    pub fn kyber(&self) -> Option<&KyberPayload> {
+        self.kyber.as_ref()
     }
 
     pub fn base_key(&self) -> &PublicKey {
@@ -238,6 +258,19 @@ impl TryFrom<&[u8]> for PreKeyMessage {
         let structure = proto::PreKeyMessageStructure::decode(&bytes[1..])
             .map_err(|_| Error::InvalidMessage("bad protobuf"))?;
         let missing = |what| Error::InvalidMessage(what);
+        let kyber = match (
+            message_version,
+            structure.kyber_pre_key_id,
+            structure.kyber_ciphertext,
+        ) {
+            (KYBER_VERSION, Some(id), Some(ciphertext)) => Some(KyberPayload {
+                pre_key_id: id.into(),
+                ciphertext: ciphertext.into(),
+            }),
+            (KYBER_VERSION, _, _) => return Err(missing("missing kyber pre key")),
+            (_, None, None) => None,
+            _ => return Err(Error::InvalidMessage("kyber pre key in a v3 message")),
+        };
         Ok(Self {
             message_version,
             registration_id: structure.registration_id.unwrap_or(0),
@@ -246,6 +279,7 @@ impl TryFrom<&[u8]> for PreKeyMessage {
                 .signed_pre_key_id
                 .map(SignedPreKeyId::from)
                 .ok_or_else(|| missing("missing signed pre key id"))?,
+            kyber,
             base_key: PublicKey::deserialize(
                 structure
                     .base_key

@@ -1,6 +1,6 @@
-//! Signal protocol cryptography: identity keys, X3DH, Double Ratchet, Signal v3 messages and
-//! safety numbers, plus sealed sender and sender keys behind the `sealed-sender` and `sender-keys`
-//! features.
+//! Signal protocol cryptography: identity keys, X3DH and PQXDH, Double Ratchet, Signal v3
+//! and v4 messages and safety numbers, plus sealed sender and sender keys behind the
+//! `sealed-sender` and `sender-keys` features.
 
 mod address;
 mod cipher;
@@ -10,6 +10,7 @@ mod fingerprint;
 mod identity;
 pub mod kem;
 mod message;
+mod policy;
 mod proto;
 mod ratchet;
 #[cfg(feature = "sealed-sender")]
@@ -20,8 +21,11 @@ mod session;
 mod state;
 mod store;
 
-pub use address::{DeviceId, PreKeyId, ProtocolAddress, SignedPreKeyId};
-pub use cipher::{message_decrypt, message_encrypt};
+pub use address::{DeviceId, KyberPreKeyId, PreKeyId, ProtocolAddress, SignedPreKeyId};
+pub use cipher::{
+    message_decrypt, message_decrypt_with_policy, message_encrypt, message_encrypt_with_policy,
+    Decrypted,
+};
 pub use curve::{KeyPair, PrivateKey, PublicKey};
 pub use error::Result;
 pub use fingerprint::{
@@ -30,8 +34,12 @@ pub use fingerprint::{
 };
 pub use identity::{IdentityKey, IdentityKeyPair};
 pub use message::CiphertextMessage;
-pub use session::process_prekey_bundle;
-pub use state::{PreKeyBundle, PreKeyRecord, SessionRecord, SignedPreKeyRecord};
+pub use policy::ProtocolPolicy;
+pub use session::{process_pq_prekey_bundle, process_prekey_bundle};
+pub use state::{
+    KyberPreKeyKind, KyberPreKeyRecord, PqPreKeyBundle, PreKeyBundle, PreKeyRecord, SessionRecord,
+    SignedPreKeyRecord,
+};
 pub use store::CryptoStore;
 
 #[cfg(feature = "sender-keys")]

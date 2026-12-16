@@ -28,6 +28,7 @@ macro_rules! numeric_id {
 numeric_id!(DeviceId);
 numeric_id!(PreKeyId);
 numeric_id!(SignedPreKeyId);
+numeric_id!(KyberPreKeyId);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ProtocolAddress {

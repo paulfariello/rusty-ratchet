@@ -5,12 +5,16 @@ use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use aes::Aes256;
 use rand::{CryptoRng, Rng};
 
-use super::address::{PreKeyId, ProtocolAddress};
+use super::address::{KyberPreKeyId, PreKeyId, ProtocolAddress};
 use super::curve::{KeyPair, PublicKey};
 use super::error::{Error, Result};
-use super::message::{CiphertextMessage, PreKeyMessage, RatchetMessage, CURRENT_VERSION};
+use super::message::{
+    CiphertextMessage, KyberPayload, PreKeyMessage, RatchetMessage, KYBER_VERSION,
+    PRE_KYBER_VERSION,
+};
+use super::policy::ProtocolPolicy;
 use super::ratchet::{ChainKey, RootKey};
-use super::session::process_prekey;
+use super::session::{process_prekey, ConsumedPreKeys};
 use super::state::{SessionRecord, SessionState, MAX_FORWARD_JUMPS, MAX_MESSAGE_KEYS};
 use super::store::CryptoStore;
 
@@ -28,10 +32,20 @@ fn session_not_found(address: &ProtocolAddress) -> Error {
     Error::SessionNotFound(address.to_string())
 }
 
+/// Encrypts on a v3 session, as OMEMO 0.3 does.
 pub fn message_encrypt<S: CryptoStore>(
     plaintext: &[u8],
     remote_address: &ProtocolAddress,
     store: &mut S,
+) -> Result<CiphertextMessage> {
+    message_encrypt_with_policy(plaintext, remote_address, store, ProtocolPolicy::V3Only)
+}
+
+pub fn message_encrypt_with_policy<S: CryptoStore>(
+    plaintext: &[u8],
+    remote_address: &ProtocolAddress,
+    store: &mut S,
+    policy: ProtocolPolicy,
 ) -> Result<CiphertextMessage> {
     let mut record = store
         .load_session(remote_address)?
@@ -40,6 +54,7 @@ pub fn message_encrypt<S: CryptoStore>(
         .session_state_mut()
         .ok_or_else(|| session_not_found(remote_address))?;
 
+    policy.check(state.session_version())?;
     let chain_key = state.sender_chain_key()?;
     let message_keys = chain_key.message_keys();
     let sender_ratchet_key = state.sender_ratchet_key()?;
@@ -67,6 +82,10 @@ pub fn message_encrypt<S: CryptoStore>(
             state.local_registration_id(),
             items.pre_key_id,
             items.signed_pre_key_id,
+            items.kyber.map(|(pre_key_id, ciphertext)| KyberPayload {
+                pre_key_id,
+                ciphertext,
+            }),
             items.base_key,
             local_identity,
             message,
@@ -80,32 +99,72 @@ pub fn message_encrypt<S: CryptoStore>(
     Ok(outgoing)
 }
 
-/// Also returns the consumed one time pre key id so the caller can republish its bundle.
+/// Decrypts a v3 message, as OMEMO 0.3 does. Also returns the consumed one time
+/// pre key id so the caller can republish its bundle.
 pub fn message_decrypt<S: CryptoStore, R: CryptoRng + Rng>(
     message: &CiphertextMessage,
     remote_address: &ProtocolAddress,
     store: &mut S,
     csprng: &mut R,
 ) -> Result<(Vec<u8>, Option<PreKeyId>)> {
+    message_decrypt_with_policy(
+        message,
+        remote_address,
+        store,
+        ProtocolPolicy::V3Only,
+        csprng,
+    )
+    .map(|decrypted| (decrypted.plaintext, decrypted.pre_key_id))
+}
+
+/// The pre key ids a new session consumed, so the caller can replenish them.
+#[derive(Debug)]
+pub struct Decrypted {
+    pub plaintext: Vec<u8>,
+    pub pre_key_id: Option<PreKeyId>,
+    pub kyber_pre_key_id: Option<KyberPreKeyId>,
+}
+
+pub fn message_decrypt_with_policy<S: CryptoStore, R: CryptoRng + Rng>(
+    message: &CiphertextMessage,
+    remote_address: &ProtocolAddress,
+    store: &mut S,
+    policy: ProtocolPolicy,
+    csprng: &mut R,
+) -> Result<Decrypted> {
     match message {
         CiphertextMessage::RatchetMessage(message) => {
+            policy.check(message.message_version().into())?;
             let mut record = store
                 .load_session(remote_address)?
                 .ok_or_else(|| session_not_found(remote_address))?;
             let plaintext = decrypt_with_record(&mut record, message, remote_address, csprng)?;
             commit(store, remote_address, &record)?;
-            Ok((plaintext, None))
+            Ok(Decrypted {
+                plaintext,
+                pre_key_id: None,
+                kyber_pre_key_id: None,
+            })
         }
         CiphertextMessage::PreKeyMessage(message) => {
+            policy.check(message.message().message_version().into())?;
             let mut record = store.load_session_or_default(remote_address)?;
-            let used_pre_key = process_prekey(message, remote_address, &mut record, store)?;
+            let consumed = process_prekey(message, remote_address, &mut record, store, policy)?;
             let plaintext =
                 decrypt_with_record(&mut record, message.message(), remote_address, csprng)?;
+            let ConsumedPreKeys { one_time, kyber } = consumed;
+            if let Some((id, signed_pre_key_id, base_key)) = &kyber {
+                store.mark_kyber_pre_key_used(*id, *signed_pre_key_id, base_key)?;
+            }
             commit(store, remote_address, &record)?;
-            if let Some(id) = used_pre_key {
+            if let Some(id) = one_time {
                 store.remove_pre_key(id)?;
             }
-            Ok((plaintext, used_pre_key))
+            Ok(Decrypted {
+                plaintext,
+                pre_key_id: one_time,
+                kyber_pre_key_id: kyber.map(|(id, _, _)| id),
+            })
         }
     }
 }
@@ -233,8 +292,9 @@ fn authenticate<R: CryptoRng + Rng>(
     if !state.has_sender_chain() {
         return Err(Error::InvalidState("session without sender chain"));
     }
-    if message.message_version() != CURRENT_VERSION
-        || state.session_version() != u32::from(CURRENT_VERSION)
+    let version = state.session_version();
+    if u32::from(message.message_version()) != version
+        || !(version == u32::from(PRE_KYBER_VERSION) || version == u32::from(KYBER_VERSION))
     {
         return Err(Error::InvalidMessage("message version mismatch"));
     }

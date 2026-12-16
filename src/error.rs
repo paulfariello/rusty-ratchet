@@ -1,5 +1,7 @@
 use std::fmt;
 
+use super::policy::ProtocolPolicy;
+
 #[derive(Debug)]
 pub enum Error {
     InvalidKey(&'static str),
@@ -7,13 +9,26 @@ pub enum Error {
     InvalidState(&'static str),
     InvalidSignature,
     BadMac,
-    DuplicateMessage { chain_index: u32, counter: u32 },
-    TooFarAhead { chain_index: u32, counter: u32 },
+    DuplicateMessage {
+        chain_index: u32,
+        counter: u32,
+    },
+    TooFarAhead {
+        chain_index: u32,
+        counter: u32,
+    },
     SessionNotFound(String),
     UntrustedIdentity(String),
+    PolicyViolation {
+        policy: ProtocolPolicy,
+        version: u32,
+    },
     Store(String),
     InvalidFingerprint(&'static str),
-    FingerprintVersionMismatch { theirs: u32, ours: u32 },
+    FingerprintVersionMismatch {
+        theirs: u32,
+        ours: u32,
+    },
     InvalidArgument(&'static str),
     InvalidCertificate(&'static str),
     InvalidSealedSender(&'static str),
@@ -47,6 +62,9 @@ impl fmt::Display for Error {
             ),
             Self::SessionNotFound(address) => write!(f, "no session for {address}"),
             Self::UntrustedIdentity(address) => write!(f, "untrusted identity for {address}"),
+            Self::PolicyViolation { policy, version } => {
+                write!(f, "protocol version {version} refused by policy {policy:?}")
+            }
             Self::Store(why) => write!(f, "store failure: {why}"),
             Self::InvalidFingerprint(why) => write!(f, "invalid fingerprint: {why}"),
             Self::FingerprintVersionMismatch { theirs, ours } => {

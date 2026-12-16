@@ -5,10 +5,11 @@ use rand::{CryptoRng, Rng};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
-use super::address::{PreKeyId, SignedPreKeyId};
+use super::address::{KyberPreKeyId, PreKeyId, SignedPreKeyId};
 use super::curve::{KeyPair, PrivateKey, PublicKey};
 use super::error::{Error, Result};
 use super::identity::{IdentityKey, IdentityKeyPair};
+use super::kem;
 use super::proto;
 use super::ratchet::{ChainKey, MessageKeys, RootKey};
 
@@ -51,6 +52,7 @@ pub struct UnacknowledgedPreKeyMessageItems {
     pub pre_key_id: Option<PreKeyId>,
     pub signed_pre_key_id: SignedPreKeyId,
     pub base_key: PublicKey,
+    pub kyber: Option<(KyberPreKeyId, Box<[u8]>)>,
 }
 
 #[derive(Clone)]
@@ -298,13 +300,26 @@ impl SessionState {
                     },
                     signed_pre_key_id: (pending.signed_pre_key_id as u32).into(),
                     base_key: PublicKey::deserialize(&pending.base_key)?,
+                    kyber: self
+                        .session
+                        .pending_kyber_pre_key
+                        .as_ref()
+                        .map(|kyber| (kyber.pre_key_id.into(), kyber.ciphertext.clone().into())),
                 })
             })
             .transpose()
     }
 
+    pub fn set_unacknowledged_kyber_pre_key(&mut self, id: KyberPreKeyId, ciphertext: &[u8]) {
+        self.session.pending_kyber_pre_key = Some(proto::PendingKyberPreKey {
+            pre_key_id: id.into(),
+            ciphertext: ciphertext.to_vec(),
+        });
+    }
+
     pub fn clear_unacknowledged_pre_key_message(&mut self) {
         self.session.pending_pre_key = None;
+        self.session.pending_kyber_pre_key = None;
     }
 }
 
@@ -460,6 +475,87 @@ impl SignedPreKeyRecord {
         }
         .encode_to_vec()
     }
+}
+
+/// Stored like libsignal: a signed pre key record whose keys are KEM keys.
+#[derive(Clone, Debug)]
+pub struct KyberPreKeyRecord {
+    pub id: KyberPreKeyId,
+    pub timestamp: u64,
+    pub key_pair: kem::KeyPair,
+    pub signature: Vec<u8>,
+}
+
+impl KyberPreKeyRecord {
+    /// The identity signs the type prefixed public key, as PQXDH bundles carry it.
+    pub fn generate<R: CryptoRng + Rng>(
+        key_type: kem::KeyType,
+        id: KyberPreKeyId,
+        timestamp: u64,
+        identity: &IdentityKeyPair,
+        csprng: &mut R,
+    ) -> Self {
+        let key_pair = kem::KeyPair::generate(key_type, csprng);
+        let signature = identity
+            .private_key()
+            .calculate_signature(&key_pair.public_key.serialize(), csprng)
+            .to_vec();
+        Self {
+            id,
+            timestamp,
+            key_pair,
+            signature,
+        }
+    }
+
+    pub fn deserialize(bytes: &[u8]) -> Result<Self> {
+        let record = proto::SignedPreKeyRecordStructure::decode(bytes)
+            .map_err(|_| Error::InvalidState("bad kyber pre key encoding"))?;
+        Ok(Self {
+            id: record.id.into(),
+            timestamp: record.timestamp,
+            key_pair: kem::KeyPair::from_public_and_secret(
+                &record.public_key,
+                &record.private_key,
+            )?,
+            signature: record.signature,
+        })
+    }
+
+    pub fn serialize(&self) -> Vec<u8> {
+        proto::SignedPreKeyRecordStructure {
+            id: self.id.into(),
+            public_key: self.key_pair.public_key.serialize().to_vec(),
+            private_key: self.key_pair.secret_key.serialize().to_vec(),
+            signature: self.signature.clone(),
+            timestamp: self.timestamp,
+        }
+        .encode_to_vec()
+    }
+}
+
+/// How the store must treat a Kyber pre key once a session used it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KyberPreKeyKind {
+    /// Deleted on first use.
+    OneTime,
+    /// Kept for when one time keys run out; each use must be unique (see
+    /// [`CryptoStore::mark_kyber_pre_key_used`](crate::CryptoStore::mark_kyber_pre_key_used)).
+    LastResort,
+}
+
+/// A bundle for PQXDH: the X3DH bundle plus the signed Kyber pre key.
+#[derive(Clone, Debug)]
+pub struct PqPreKeyBundle {
+    pub registration_id: u32,
+    pub pre_key: Option<(PreKeyId, PublicKey)>,
+    pub signed_pre_key_id: SignedPreKeyId,
+    pub signed_pre_key_public: PublicKey,
+    pub signed_pre_key_signature: Vec<u8>,
+    pub kyber_pre_key_id: KyberPreKeyId,
+    pub kyber_pre_key_public: kem::PublicKey,
+    pub kyber_pre_key_signature: Vec<u8>,
+    pub identity_key: IdentityKey,
 }
 
 #[derive(Clone, Debug)]

@@ -1,0 +1,706 @@
+//! PQXDH and Signal v4 checked against a recent libsignal as an oracle, every
+//! scenario in each pairing of the two implementations.
+//!
+//! That libsignal requires SPQR on every session it creates, which this crate
+//! does not speak yet. The oracle therefore emulates a peer that negotiated SPQR
+//! down to none: its fresh session records lose their SPQR state, which libsignal
+//! reads as "no post-quantum ratchet". The pre key message it receives is
+//! parsed, agreed (PQXDH) and decrypted by libsignal, but the session is built
+//! with its public PQXDH initializer instead of `message_decrypt_prekey`, whose
+//! SPQR check would refuse it. See ADR 0006.
+
+use std::collections::HashSet;
+use std::time::SystemTime;
+
+use futures::executor::block_on;
+use libsignal_protocol_recent as pq_oracle;
+use pq_oracle::GenericSignedPreKey as _;
+use prost::encoding::{decode_varint, encode_varint};
+use rand::rng;
+use rand::seq::IndexedRandom;
+use rand09::rng as pq_oracle_rng;
+
+use super::*;
+use crate::message::KYBER_VERSION;
+
+const SIGNED_PRE_KEY: u32 = 1;
+const ONE_TIME_KYBER: std::ops::RangeInclusive<u32> = 1..=5;
+const LAST_RESORT_KYBER: u32 = 100;
+const POLICY: native::ProtocolPolicy = native::ProtocolPolicy::PqRequired;
+
+#[derive(Clone)]
+pub(super) struct PqBundle {
+    pub registration_id: u32,
+    pub identity: Vec<u8>,
+    pub signed_pre_key: Vec<u8>,
+    pub signed_pre_key_signature: Vec<u8>,
+    pub pre_key: Option<(u32, Vec<u8>)>,
+    pub kyber_pre_key_id: u32,
+    pub kyber_pre_key: Vec<u8>,
+    pub kyber_pre_key_signature: Vec<u8>,
+}
+
+pub(super) trait PqParty: Peer + Sized {
+    fn generate(name: &str, device: u8) -> Self;
+    fn bundle(&self, pre_key: Option<u32>, kyber_pre_key_id: u32) -> PqBundle;
+    fn start_session(
+        &mut self,
+        remote: &Address,
+        bundle: &PqBundle,
+    ) -> std::result::Result<(), String>;
+}
+
+pub(super) struct PqNative {
+    name: String,
+    device: u32,
+    pub store: MemStore,
+}
+
+impl PqNative {
+    pub fn has_kyber_pre_key(&self, id: u32) -> bool {
+        self.store.kyber_pre_keys.contains_key(&id)
+    }
+
+    pub fn decrypt_raw(&mut self, remote: &Address, msg: &Msg) -> Result<native::Decrypted> {
+        let message = native::CiphertextMessage::parse(msg.prekey, &msg.bytes)?;
+        native::message_decrypt_with_policy(
+            &message,
+            &native_addr(remote),
+            &mut self.store,
+            POLICY,
+            &mut rng(),
+        )
+    }
+}
+
+impl Peer for PqNative {
+    fn address(&self) -> Address {
+        (self.name.clone(), self.device)
+    }
+
+    fn encrypt(&mut self, remote: &Address, plaintext: &[u8]) -> Msg {
+        let message = native::message_encrypt_with_policy(
+            plaintext,
+            &native_addr(remote),
+            &mut self.store,
+            POLICY,
+        )
+        .expect("native encrypt");
+        Msg {
+            prekey: message.is_prekey(),
+            bytes: message.serialized().to_vec(),
+        }
+    }
+
+    fn decrypt(&mut self, remote: &Address, msg: &Msg) -> std::result::Result<Vec<u8>, String> {
+        self.decrypt_raw(remote, msg)
+            .map(|decrypted| decrypted.plaintext)
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl PqParty for PqNative {
+    fn generate(name: &str, device: u8) -> Self {
+        let mut rng = rng();
+        let identity = native::IdentityKeyPair::generate(&mut rng);
+        let mut store = MemStore {
+            identity_pair: identity.serialize().to_vec(),
+            registration_id: device.into(),
+            ..Default::default()
+        };
+        store
+            .save_signed_pre_key(&native::SignedPreKeyRecord::generate(
+                SIGNED_PRE_KEY.into(),
+                FIXED_TIMESTAMP,
+                &identity,
+                &mut rng,
+            ))
+            .unwrap();
+        for id in 1..=5u32 {
+            store
+                .save_pre_key(&native::PreKeyRecord {
+                    id: id.into(),
+                    key_pair: native::KeyPair::generate(&mut rng),
+                })
+                .unwrap();
+        }
+        let kyber = |id: u32, rng: &mut _| {
+            native::KyberPreKeyRecord::generate(
+                native::kem::KeyType::Kyber1024,
+                id.into(),
+                FIXED_TIMESTAMP,
+                &identity,
+                rng,
+            )
+        };
+        for id in ONE_TIME_KYBER {
+            store
+                .save_kyber_pre_key(&kyber(id, &mut rng), native::KyberPreKeyKind::OneTime)
+                .unwrap();
+        }
+        store
+            .save_kyber_pre_key(
+                &kyber(LAST_RESORT_KYBER, &mut rng),
+                native::KyberPreKeyKind::LastResort,
+            )
+            .unwrap();
+        Self {
+            name: name.to_string(),
+            device: device.into(),
+            store,
+        }
+    }
+
+    fn bundle(&self, pre_key: Option<u32>, kyber_pre_key_id: u32) -> PqBundle {
+        let identity = self.store.get_identity_key_pair().unwrap();
+        let signed = self
+            .store
+            .get_signed_pre_key(SIGNED_PRE_KEY.into())
+            .unwrap();
+        let kyber = self
+            .store
+            .get_kyber_pre_key(kyber_pre_key_id.into())
+            .unwrap();
+        PqBundle {
+            registration_id: self.store.registration_id,
+            identity: identity.identity_key().serialize().to_vec(),
+            signed_pre_key: signed.key_pair.public_key.serialize().to_vec(),
+            signed_pre_key_signature: signed.signature,
+            pre_key: pre_key.map(|id| {
+                let record = self.store.get_pre_key(id.into()).unwrap();
+                (id, record.key_pair.public_key.serialize().to_vec())
+            }),
+            kyber_pre_key_id,
+            kyber_pre_key: kyber.key_pair.public_key.serialize().to_vec(),
+            kyber_pre_key_signature: kyber.signature,
+        }
+    }
+
+    fn start_session(&mut self, remote: &Address, b: &PqBundle) -> std::result::Result<(), String> {
+        let e = |e: Error| e.to_string();
+        let public_key = |bytes: &[u8]| native::PublicKey::deserialize(bytes).map_err(e);
+        let bundle = native::PqPreKeyBundle {
+            registration_id: b.registration_id,
+            pre_key: b
+                .pre_key
+                .as_ref()
+                .map(|(id, key)| Ok::<_, String>(((*id).into(), public_key(key)?)))
+                .transpose()?,
+            signed_pre_key_id: SIGNED_PRE_KEY.into(),
+            signed_pre_key_public: public_key(&b.signed_pre_key)?,
+            signed_pre_key_signature: b.signed_pre_key_signature.clone(),
+            kyber_pre_key_id: b.kyber_pre_key_id.into(),
+            kyber_pre_key_public: native::kem::PublicKey::deserialize(&b.kyber_pre_key)
+                .map_err(e)?,
+            kyber_pre_key_signature: b.kyber_pre_key_signature.clone(),
+            identity_key: native::IdentityKey::decode(&b.identity).map_err(e)?,
+        };
+        native::process_pq_prekey_bundle(&native_addr(remote), &mut self.store, &bundle, &mut rng())
+            .map_err(e)
+    }
+}
+
+pub(super) struct PqOracle {
+    name: String,
+    device: u8,
+    store: pq_oracle::InMemSignalProtocolStore,
+    accepted_base_keys: HashSet<Vec<u8>>,
+}
+
+enum Edit {
+    Keep,
+    Drop,
+    Replace(Vec<u8>),
+}
+
+/// Copies a protobuf message field by field, letting `edit` drop or replace length delimited fields.
+fn rewrite(message: &[u8], edit: &dyn Fn(u64, &[u8]) -> Edit) -> Vec<u8> {
+    let mut out = Vec::with_capacity(message.len());
+    let mut rest = message;
+    while !rest.is_empty() {
+        let field_start = rest;
+        let key = decode_varint(&mut rest).expect("valid protobuf");
+        let end = match key & 7 {
+            0 => {
+                decode_varint(&mut rest).expect("valid protobuf");
+                0
+            }
+            1 => 8,
+            5 => 4,
+            2 => {
+                let len = decode_varint(&mut rest).expect("valid protobuf") as usize;
+                let (payload, tail) = rest.split_at(len);
+                rest = tail;
+                match edit(key >> 3, payload) {
+                    Edit::Keep => {
+                        out.extend_from_slice(&field_start[..field_start.len() - rest.len()])
+                    }
+                    Edit::Drop => {}
+                    Edit::Replace(new) => {
+                        encode_varint(key, &mut out);
+                        encode_varint(new.len() as u64, &mut out);
+                        out.extend_from_slice(&new);
+                    }
+                }
+                continue;
+            }
+            wire_type => panic!("unexpected wire type {wire_type}"),
+        };
+        rest = &rest[end..];
+        out.extend_from_slice(&field_start[..field_start.len() - rest.len()]);
+    }
+    out
+}
+
+const PQ_RATCHET_STATE: u64 = 15;
+
+/// Drops `pq_ratchet_state` from the current and archived sessions of a record.
+fn without_spqr(record: &[u8]) -> Vec<u8> {
+    let session = |_: u64, payload: &[u8]| {
+        Edit::Replace(rewrite(payload, &|field, _| {
+            if field == PQ_RATCHET_STATE {
+                Edit::Drop
+            } else {
+                Edit::Keep
+            }
+        }))
+    };
+    rewrite(record, &session)
+}
+
+impl PqOracle {
+    fn strip_spqr(&mut self, remote: &pq_oracle::ProtocolAddress) {
+        use pq_oracle::SessionStore as _;
+        let record = block_on(self.store.load_session(remote)).unwrap().unwrap();
+        let stripped = without_spqr(&record.serialize().unwrap());
+        let record = pq_oracle::SessionRecord::deserialize(&stripped).unwrap();
+        block_on(self.store.store_session(remote, &record)).unwrap();
+    }
+
+    fn accept(
+        &mut self,
+        remote: &pq_oracle::ProtocolAddress,
+        message: &pq_oracle::PreKeySignalMessage,
+    ) -> std::result::Result<pq_oracle::SessionRecord, String> {
+        use pq_oracle::{
+            IdentityKeyStore as _, KyberPreKeyStore as _, PreKeyStore as _, SignedPreKeyStore as _,
+        };
+        let e = |e: pq_oracle::SignalProtocolError| e.to_string();
+        if message.message_version() != KYBER_VERSION {
+            return Err("X3DH no longer supported".to_string());
+        }
+        let trusted = block_on(self.store.is_trusted_identity(
+            remote,
+            message.identity_key(),
+            pq_oracle::Direction::Receiving,
+        ))
+        .map_err(e)?;
+        if !trusted {
+            return Err("untrusted identity".to_string());
+        }
+        let kyber_id = message.kyber_pre_key_id().ok_or("missing pq pre key id")?;
+        let ciphertext = message.kyber_ciphertext().ok_or("missing pq ciphertext")?;
+        let signed = block_on(self.store.get_signed_pre_key(message.signed_pre_key_id()))
+            .and_then(|record| record.key_pair())
+            .map_err(e)?;
+        let one_time = message
+            .pre_key_id()
+            .map(|id| block_on(self.store.get_pre_key(id)).and_then(|record| record.key_pair()))
+            .transpose()
+            .map_err(e)?;
+        let kyber = block_on(self.store.get_kyber_pre_key(kyber_id))
+            .and_then(|record| record.key_pair())
+            .map_err(e)?;
+        let identity = block_on(self.store.get_identity_key_pair()).map_err(e)?;
+        let parameters = pq_oracle::pqxdh::RecipientParameters::new(
+            identity,
+            signed,
+            one_time,
+            kyber,
+            *message.identity_key(),
+            *message.base_key(),
+            ciphertext,
+            false,
+        );
+        let record = pq_oracle::initialize_bob_session_record(&parameters, &signed).map_err(e)?;
+        pq_oracle::SessionRecord::deserialize(&without_spqr(&record.serialize().map_err(e)?))
+            .map_err(e)
+    }
+}
+
+fn pq_oracle_addr(remote: &Address) -> pq_oracle::ProtocolAddress {
+    let device = u8::try_from(remote.1).expect("device ids fit libsignal's range");
+    pq_oracle::ProtocolAddress::new(
+        remote.0.to_string(),
+        pq_oracle::DeviceId::new(device).expect("device id in 1..=127"),
+    )
+}
+
+impl Peer for PqOracle {
+    fn address(&self) -> Address {
+        (self.name.clone(), self.device.into())
+    }
+
+    fn encrypt(&mut self, remote: &Address, plaintext: &[u8]) -> Msg {
+        let message = block_on(pq_oracle::message_encrypt(
+            plaintext,
+            &pq_oracle_addr(remote),
+            &pq_oracle_addr(&self.address()),
+            &mut self.store.session_store,
+            &mut self.store.identity_store,
+            SystemTime::now(),
+            &mut pq_oracle_rng(),
+        ))
+        .expect("oracle encrypt");
+        match message {
+            pq_oracle::CiphertextMessage::PreKeySignalMessage(m) => Msg {
+                prekey: true,
+                bytes: m.serialized().to_vec(),
+            },
+            pq_oracle::CiphertextMessage::SignalMessage(m) => Msg {
+                prekey: false,
+                bytes: m.serialized().to_vec(),
+            },
+            _ => unreachable!(),
+        }
+    }
+
+    /// A new session is tried in a scratch store and kept only once its first message decrypted.
+    fn decrypt(&mut self, remote: &Address, msg: &Msg) -> std::result::Result<Vec<u8>, String> {
+        use pq_oracle::{PreKeyStore as _, SessionStore as _};
+        let e = |e: pq_oracle::SignalProtocolError| e.to_string();
+        let remote = pq_oracle_addr(remote);
+        let local = pq_oracle_addr(&self.address());
+        if !msg.prekey {
+            let message = pq_oracle::SignalMessage::try_from(msg.bytes.as_slice()).map_err(e)?;
+            return block_on(pq_oracle::message_decrypt_signal(
+                &message,
+                &remote,
+                &local,
+                &mut self.store.session_store,
+                &mut self.store.identity_store,
+                &mut pq_oracle_rng(),
+            ))
+            .map_err(e);
+        }
+        let message = pq_oracle::PreKeySignalMessage::try_from(msg.bytes.as_slice()).map_err(e)?;
+        let base_key = message.base_key().serialize().to_vec();
+        if self.accepted_base_keys.contains(&base_key) {
+            return block_on(pq_oracle::message_decrypt_signal(
+                message.message(),
+                &remote,
+                &local,
+                &mut self.store.session_store,
+                &mut self.store.identity_store,
+                &mut pq_oracle_rng(),
+            ))
+            .map_err(e);
+        }
+        let mut scratch = pq_oracle::InMemSessionStore::new();
+        block_on(scratch.store_session(&remote, &self.accept(&remote, &message)?)).map_err(e)?;
+        let plaintext = block_on(pq_oracle::message_decrypt_signal(
+            message.message(),
+            &remote,
+            &local,
+            &mut scratch,
+            &mut self.store.identity_store,
+            &mut pq_oracle_rng(),
+        ))
+        .map_err(e)?;
+        let record = block_on(scratch.load_session(&remote)).map_err(e)?.unwrap();
+        block_on(self.store.store_session(&remote, &record)).map_err(e)?;
+        if let Some(id) = message.pre_key_id() {
+            block_on(self.store.remove_pre_key(id)).map_err(e)?;
+        }
+        self.accepted_base_keys.insert(base_key);
+        Ok(plaintext)
+    }
+}
+
+impl PqParty for PqOracle {
+    fn generate(name: &str, device: u8) -> Self {
+        use pq_oracle::{KyberPreKeyStore as _, PreKeyStore as _, SignedPreKeyStore as _};
+        let mut rng = pq_oracle_rng();
+        let identity = pq_oracle::IdentityKeyPair::generate(&mut rng);
+        let mut store = pq_oracle::InMemSignalProtocolStore::new(identity, device.into()).unwrap();
+        let signed = pq_oracle::KeyPair::generate(&mut rng);
+        let signature = identity
+            .private_key()
+            .calculate_signature(&signed.public_key.serialize(), &mut rng)
+            .unwrap();
+        block_on(store.save_signed_pre_key(
+            SIGNED_PRE_KEY.into(),
+            &pq_oracle::SignedPreKeyRecord::new(
+                SIGNED_PRE_KEY.into(),
+                pq_oracle::Timestamp::from_epoch_millis(FIXED_TIMESTAMP),
+                &signed,
+                &signature,
+            ),
+        ))
+        .unwrap();
+        for id in 1..=5u32 {
+            block_on(store.save_pre_key(
+                id.into(),
+                &pq_oracle::PreKeyRecord::new(id.into(), &pq_oracle::KeyPair::generate(&mut rng)),
+            ))
+            .unwrap();
+        }
+        for id in ONE_TIME_KYBER.chain([LAST_RESORT_KYBER]) {
+            let record = pq_oracle::KyberPreKeyRecord::generate(
+                pq_oracle::kem::KeyType::Kyber1024,
+                id.into(),
+                identity.private_key(),
+            )
+            .unwrap();
+            block_on(store.save_kyber_pre_key(id.into(), &record)).unwrap();
+        }
+        Self {
+            name: name.to_string(),
+            device,
+            store,
+            accepted_base_keys: HashSet::new(),
+        }
+    }
+
+    fn bundle(&self, pre_key: Option<u32>, kyber_pre_key_id: u32) -> PqBundle {
+        use pq_oracle::{
+            IdentityKeyStore as _, KyberPreKeyStore as _, PreKeyStore as _, SignedPreKeyStore as _,
+        };
+        let signed = block_on(self.store.get_signed_pre_key(SIGNED_PRE_KEY.into())).unwrap();
+        let kyber = block_on(self.store.get_kyber_pre_key(kyber_pre_key_id.into())).unwrap();
+        let identity = block_on(self.store.get_identity_key_pair()).unwrap();
+        PqBundle {
+            registration_id: block_on(self.store.get_local_registration_id()).unwrap(),
+            identity: identity.identity_key().serialize().to_vec(),
+            signed_pre_key: signed.public_key().unwrap().serialize().to_vec(),
+            signed_pre_key_signature: signed.signature().unwrap(),
+            pre_key: pre_key.map(|id| {
+                let record = block_on(self.store.get_pre_key(id.into())).unwrap();
+                (id, record.public_key().unwrap().serialize().to_vec())
+            }),
+            kyber_pre_key_id,
+            kyber_pre_key: kyber.public_key().unwrap().serialize().to_vec(),
+            kyber_pre_key_signature: kyber.signature().unwrap(),
+        }
+    }
+
+    fn start_session(&mut self, remote: &Address, b: &PqBundle) -> std::result::Result<(), String> {
+        let e = |e: pq_oracle::SignalProtocolError| e.to_string();
+        let public_key =
+            |bytes: &[u8]| pq_oracle::PublicKey::deserialize(bytes).map_err(|e| e.to_string());
+        let bundle = pq_oracle::PreKeyBundle::new(
+            b.registration_id,
+            pq_oracle_addr(remote).device_id(),
+            b.pre_key
+                .as_ref()
+                .map(|(id, key)| Ok::<_, String>(((*id).into(), public_key(key)?)))
+                .transpose()?,
+            SIGNED_PRE_KEY.into(),
+            public_key(&b.signed_pre_key)?,
+            b.signed_pre_key_signature.clone(),
+            b.kyber_pre_key_id.into(),
+            pq_oracle::kem::PublicKey::deserialize(&b.kyber_pre_key).map_err(e)?,
+            b.kyber_pre_key_signature.clone(),
+            pq_oracle::IdentityKey::decode(&b.identity).map_err(e)?,
+        )
+        .map_err(e)?;
+        block_on(pq_oracle::process_prekey_bundle(
+            &pq_oracle_addr(remote),
+            &pq_oracle_addr(&self.address()),
+            &mut self.store.session_store,
+            &mut self.store.identity_store,
+            &bundle,
+            SystemTime::now(),
+            &mut pq_oracle_rng(),
+        ))
+        .map_err(e)?;
+        self.strip_spqr(&pq_oracle_addr(remote));
+        Ok(())
+    }
+}
+
+/// Service id names make libsignal bind both addresses into every message it sends.
+const ALICE_ACI: &str = "3f2a5c1e-7b4d-4e8a-9c6f-0d1b2e3a4f50";
+const BOB_ACI: &str = "a1b2c3d4-e5f6-4789-8abc-def012345678";
+
+pub(super) fn pq_connected<A: PqParty, B: PqParty>(
+    pre_key: Option<u32>,
+    kyber_pre_key_id: u32,
+) -> (A, B) {
+    let mut alice = A::generate("alice@example.org", 11);
+    let bob = B::generate("bob@example.org", 22);
+    alice
+        .start_session(&bob.address(), &bob.bundle(pre_key, kyber_pre_key_id))
+        .expect("session from bundle");
+    (alice, bob)
+}
+
+fn sent<S: Peer, R: Peer>(from: &mut S, to: &mut R, text: &[u8]) -> Vec<u8> {
+    let msg = from.encrypt(&to.address(), text);
+    to.decrypt(&from.address(), &msg).expect("decrypt")
+}
+
+fn pq_handshake_and_reply<A: PqParty, B: PqParty>() {
+    let (mut alice, mut bob) = pq_connected::<A, B>(Some(1), 1);
+    let first = alice.encrypt(&bob.address(), b"hello");
+    assert!(first.prekey);
+    assert_eq!(first.bytes[0], 0x44);
+    let parsed = PreKeyMessage::try_from(first.bytes.as_slice()).unwrap();
+    assert_eq!(parsed.message_version(), KYBER_VERSION);
+    let kyber = parsed.kyber().expect("kyber payload");
+    assert_eq!(u32::from(kyber.pre_key_id), 1);
+    assert_eq!((kyber.ciphertext[0], kyber.ciphertext.len()), (0x08, 1569));
+    assert_eq!(parsed.message().serialized()[0], 0x44);
+    assert_eq!(bob.decrypt(&alice.address(), &first).unwrap(), b"hello");
+
+    let reply = bob.encrypt(&alice.address(), b"hi");
+    assert!(!reply.prekey);
+    assert_eq!(reply.bytes[0], 0x44);
+    assert_eq!(alice.decrypt(&bob.address(), &reply).unwrap(), b"hi");
+    let next = alice.encrypt(&bob.address(), b"after ack");
+    assert!(!next.prekey);
+    assert_eq!(bob.decrypt(&alice.address(), &next).unwrap(), b"after ack");
+}
+
+fn last_resort_without_one_time_pre_key<A: PqParty, B: PqParty>() {
+    let (mut alice, mut bob) = pq_connected::<A, B>(None, LAST_RESORT_KYBER);
+    let first = alice.encrypt(&bob.address(), b"hello");
+    let parsed = PreKeyMessage::try_from(first.bytes.as_slice()).unwrap();
+    assert_eq!(parsed.pre_key_id(), None);
+    assert_eq!(bob.decrypt(&alice.address(), &first).unwrap(), b"hello");
+    assert_eq!(sent(&mut bob, &mut alice, b"reply"), b"reply");
+}
+
+fn pq_prekey_messages_delivered_out_of_order<A: PqParty, B: PqParty>() {
+    let (mut alice, mut bob) = pq_connected::<A, B>(Some(2), 3);
+    let msgs: Vec<Msg> = (0..4u8)
+        .map(|i| alice.encrypt(&bob.address(), &[i]))
+        .collect();
+    assert!(msgs.iter().all(|msg| msg.prekey));
+    for i in [2usize, 0, 3, 1] {
+        assert_eq!(
+            bob.decrypt(&alice.address(), &msgs[i]).unwrap(),
+            vec![i as u8]
+        );
+    }
+}
+
+fn pq_randomized_conversation<A: PqParty, B: PqParty>() {
+    let mut rng = rng();
+    for _ in 0..4 {
+        let mut alice = A::generate(ALICE_ACI, 1);
+        let mut bob = B::generate(BOB_ACI, 2);
+        let pre_key = [None, Some(4)].choose(&mut rng).copied().flatten();
+        let kyber = *[2, LAST_RESORT_KYBER].choose(&mut rng).unwrap();
+        alice
+            .start_session(&bob.address(), &bob.bundle(pre_key, kyber))
+            .expect("session from bundle");
+        shuffled_conversation(&mut alice, &mut bob);
+    }
+}
+
+fn pq_replay_and_tamper_are_rejected<A: PqParty, B: PqParty>() {
+    let (mut alice, mut bob) = pq_connected::<A, B>(Some(1), 1);
+    assert_eq!(sent(&mut alice, &mut bob, b"first"), b"first");
+    assert_eq!(sent(&mut bob, &mut alice, b"reply"), b"reply");
+    let msg = alice.encrypt(&bob.address(), b"once");
+    for position in [msg.bytes.len() - 1, msg.bytes.len() / 2, 0] {
+        let mut tampered = msg.clone();
+        tampered.bytes[position] ^= 0x01;
+        assert!(bob.decrypt(&alice.address(), &tampered).is_err());
+    }
+    assert_eq!(bob.decrypt(&alice.address(), &msg).unwrap(), b"once");
+    assert!(bob.decrypt(&alice.address(), &msg).is_err());
+    assert_eq!(sent(&mut alice, &mut bob, b"still fine"), b"still fine");
+}
+
+fn forged_kyber_signature_is_rejected<A: PqParty, B: PqParty>() {
+    let mut alice = A::generate("alice@example.org", 11);
+    let bob = B::generate("bob@example.org", 22);
+    let mallory = PqNative::generate("mallory@example.org", 33);
+
+    let mut forged = bob.bundle(Some(1), 1);
+    forged.kyber_pre_key_signature = mallory.bundle(Some(1), 1).kyber_pre_key_signature;
+    assert!(alice.start_session(&bob.address(), &forged).is_err());
+
+    let mut flipped = bob.bundle(Some(1), 1);
+    flipped.kyber_pre_key_signature[10] ^= 0x01;
+    assert!(alice.start_session(&bob.address(), &flipped).is_err());
+
+    let mut swapped = bob.bundle(Some(1), 1);
+    swapped.kyber_pre_key = mallory.bundle(Some(1), 1).kyber_pre_key;
+    assert!(alice.start_session(&bob.address(), &swapped).is_err());
+}
+
+macro_rules! pq_combos {
+    ($scenario:ident) => {
+        mod $scenario {
+            use super::*;
+            #[test]
+            fn native_to_native() {
+                super::$scenario::<PqNative, PqNative>();
+            }
+            #[test]
+            fn native_to_oracle() {
+                super::$scenario::<PqNative, PqOracle>();
+            }
+            #[test]
+            fn oracle_to_native() {
+                super::$scenario::<PqOracle, PqNative>();
+            }
+            #[test]
+            fn oracle_to_oracle() {
+                super::$scenario::<PqOracle, PqOracle>();
+            }
+        }
+    };
+}
+
+pq_combos!(pq_handshake_and_reply);
+pq_combos!(last_resort_without_one_time_pre_key);
+pq_combos!(pq_prekey_messages_delivered_out_of_order);
+pq_combos!(pq_randomized_conversation);
+pq_combos!(pq_replay_and_tamper_are_rejected);
+pq_combos!(forged_kyber_signature_is_rejected);
+
+mod keys {
+    use super::*;
+
+    #[test]
+    fn kyber_pre_key_records_serialize_identically() {
+        let mut rng = rng();
+        let identity = native::IdentityKeyPair::generate(&mut rng);
+        let ours = native::KyberPreKeyRecord::generate(
+            native::kem::KeyType::Kyber1024,
+            7.into(),
+            FIXED_TIMESTAMP,
+            &identity,
+            &mut rng,
+        );
+        let theirs = pq_oracle::KyberPreKeyRecord::deserialize(&ours.serialize()).unwrap();
+        assert_eq!(theirs.serialize().unwrap(), ours.serialize());
+        assert_eq!(theirs.timestamp().unwrap().epoch_millis(), FIXED_TIMESTAMP);
+        let oracle_identity =
+            pq_oracle::IdentityKey::decode(&identity.identity_key().serialize()).unwrap();
+        assert!(oracle_identity.public_key().verify_signature(
+            &theirs.public_key().unwrap().serialize(),
+            &theirs.signature().unwrap()
+        ));
+
+        let oracle_identity = pq_oracle::IdentityKeyPair::generate(&mut pq_oracle_rng());
+        let generated = pq_oracle::KyberPreKeyRecord::generate(
+            pq_oracle::kem::KeyType::Kyber1024,
+            9.into(),
+            oracle_identity.private_key(),
+        )
+        .unwrap();
+        let bytes = generated.serialize().unwrap();
+        let decoded = native::KyberPreKeyRecord::deserialize(&bytes).unwrap();
+        assert_eq!(decoded.serialize(), bytes);
+        let signer =
+            native::IdentityKey::decode(&oracle_identity.identity_key().serialize()).unwrap();
+        assert!(signer
+            .public_key()
+            .verify_signature(&decoded.key_pair.public_key.serialize(), &decoded.signature));
+    }
+}

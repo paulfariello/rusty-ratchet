@@ -124,12 +124,25 @@ fn split_root_and_chain(okm: &[u8; 64]) -> (RootKey, ChainKey) {
     (root, chain)
 }
 
-fn derive_initial_keys(agreements: &[Zeroizing<[u8; 32]>]) -> (RootKey, ChainKey) {
+/// PQXDH appends the KEM secret after the X3DH agreements and changes the label.
+/// libsignal expands 96 bytes there, the last 32 seeding SPQR; HKDF output is a
+/// prefix stream, so the first 64 are the same either way.
+fn derive_initial_keys(
+    agreements: &[Zeroizing<[u8; 32]>],
+    kem_secret: Option<&[u8; 32]>,
+) -> (RootKey, ChainKey) {
     let mut secrets = Zeroizing::new(vec![0xFF; 32]);
     for agreement in agreements {
         secrets.extend_from_slice(&**agreement);
     }
-    split_root_and_chain(&hkdf::<64>(None, &secrets, b"WhisperText"))
+    let label: &[u8] = match kem_secret {
+        Some(kem_secret) => {
+            secrets.extend_from_slice(kem_secret);
+            b"WhisperText_X25519_SHA-256_CRYSTALS-KYBER-1024"
+        }
+        None => b"WhisperText",
+    };
+    split_root_and_chain(&hkdf::<64>(None, &secrets, label))
 }
 
 pub fn derive_alice_keys(
@@ -138,6 +151,7 @@ pub fn derive_alice_keys(
     their_identity: &IdentityKey,
     their_signed_pre_key: &PublicKey,
     their_one_time_pre_key: Option<&PublicKey>,
+    kem_secret: Option<&[u8; 32]>,
 ) -> Result<(RootKey, ChainKey)> {
     let mut agreements = vec![
         our_identity
@@ -153,7 +167,7 @@ pub fn derive_alice_keys(
     if let Some(one_time) = their_one_time_pre_key {
         agreements.push(our_base_key.private_key.calculate_agreement(one_time)?);
     }
-    Ok(derive_initial_keys(&agreements))
+    Ok(derive_initial_keys(&agreements, kem_secret))
 }
 
 pub fn derive_bob_keys(
@@ -162,6 +176,7 @@ pub fn derive_bob_keys(
     our_one_time_pre_key: Option<&KeyPair>,
     their_identity: &IdentityKey,
     their_base_key: &PublicKey,
+    kem_secret: Option<&[u8; 32]>,
 ) -> Result<(RootKey, ChainKey)> {
     let mut agreements = vec![
         our_signed_pre_key
@@ -177,5 +192,5 @@ pub fn derive_bob_keys(
     if let Some(one_time) = our_one_time_pre_key {
         agreements.push(one_time.private_key.calculate_agreement(their_base_key)?);
     }
-    Ok(derive_initial_keys(&agreements))
+    Ok(derive_initial_keys(&agreements, kem_secret))
 }
