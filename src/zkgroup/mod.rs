@@ -1,5 +1,6 @@
 //! zkgroup: Signal's zero-knowledge group credentials, byte-compatible with libsignal.
 
+pub mod auth_credential;
 mod error;
 pub mod group_params;
 pub mod group_send_endorsement;
@@ -15,6 +16,9 @@ pub mod uid_encryption;
 mod wire;
 pub mod zkcredential;
 
+pub use auth_credential::{
+    AuthCredentialPresentation, AuthCredentialWithPni, AuthCredentialWithPniResponse,
+};
 pub use error::{Error, Result};
 pub use group_params::{
     GroupIdentifier, GroupMasterKey, GroupPublicParams, GroupSecretParams, ProfileKeyCiphertext,

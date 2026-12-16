@@ -400,6 +400,107 @@ fn server_public_params_and_signatures_match_zkgroup() {
     }
 }
 
+#[test]
+fn auth_credentials_match_zkgroup() {
+    use ::zkgroup::auth::{AnyAuthCredentialPresentation, AuthCredentialWithPniZkcResponse};
+    const DAY: u64 = 86_400;
+    for round in 0..8 {
+        let server_randomness: [u8; 32] = rng().random();
+        let ours = super::ServerSecretParams::generate(server_randomness);
+        let theirs = ::zkgroup::ServerSecretParams::generate(server_randomness);
+        let their_public = theirs.get_public_params();
+        let (our_groups, their_groups) = random_groups();
+        let aci_bytes: [u8; 16] = rng().random();
+        let pni_bytes: [u8; 16] = rng().random();
+        let (aci, their_aci) = (
+            crate::Aci::from_uuid_bytes(aci_bytes),
+            libsignal_core::Aci::from_uuid_bytes(aci_bytes),
+        );
+        let (pni, their_pni) = (
+            crate::Pni::from_uuid_bytes(pni_bytes),
+            libsignal_core::Pni::from_uuid_bytes(pni_bytes),
+        );
+        let days = rng().random_range(10_000..30_000);
+        let time = super::Timestamp::from_epoch_seconds(days * DAY);
+        let their_time = ::zkgroup::Timestamp::from_epoch_seconds(days * DAY);
+        let salt = random_bytes(rng().random_range(0..40));
+        let without_pni = round % 2 == 1;
+
+        let issue_randomness: [u8; 32] = rng().random();
+        let (our_response, their_response) = if without_pni {
+            (
+                ours.issue_auth_credential_without_pni(issue_randomness, aci, &salt, time),
+                AuthCredentialWithPniZkcResponse::issue_credential_without_pni(
+                    their_aci,
+                    &salt,
+                    their_time,
+                    &theirs,
+                    issue_randomness,
+                ),
+            )
+        } else {
+            (
+                ours.issue_auth_credential_with_pni(issue_randomness, aci, pni, time),
+                AuthCredentialWithPniZkcResponse::issue_credential(
+                    their_aci,
+                    their_pni,
+                    their_time,
+                    &theirs,
+                    issue_randomness,
+                ),
+            )
+        };
+        assert_eq!(
+            our_response.serialize(),
+            ::zkgroup::serialize(&their_response)
+        );
+
+        let our_public = ours.public_params();
+        let our_credential = if without_pni {
+            our_response.receive_without_pni(&our_public, aci, &salt, time)
+        } else {
+            our_response.receive(&our_public, aci, pni, time)
+        }
+        .unwrap();
+        let their_credential = if without_pni {
+            their_response.receive_without_pni(their_aci, &salt, their_time, &their_public)
+        } else {
+            their_response.receive(their_aci, their_pni, their_time, &their_public)
+        }
+        .unwrap();
+        assert_eq!(
+            our_credential.serialize(),
+            ::zkgroup::serialize(&their_credential)
+        );
+
+        let present_randomness: [u8; 32] = rng().random();
+        let our_presentation = our_credential.present(&our_public, &our_groups, present_randomness);
+        let their_presentation =
+            their_credential.present(&their_public, &their_groups, present_randomness);
+        assert_eq!(
+            our_presentation.serialize(),
+            ::zkgroup::serialize(&their_presentation)
+        );
+
+        let parsed = AnyAuthCredentialPresentation::new(&our_presentation.serialize()).unwrap();
+        theirs
+            .verify_auth_credential_presentation(
+                their_groups.get_public_params(),
+                &parsed,
+                their_time,
+            )
+            .unwrap();
+        let back = super::AuthCredentialPresentation::deserialize(&::zkgroup::serialize(
+            &their_presentation,
+        ))
+        .unwrap();
+        assert_eq!(
+            ours.verify_auth_credential_presentation(&our_groups.public_params(), &back, time),
+            Ok(())
+        );
+    }
+}
+
 mod credential_flows {
     use curve25519_dalek::ristretto::RistrettoPoint;
     use rand::{rng, RngExt};

@@ -21,8 +21,8 @@ who they are.
 | `uid_encryption` | ACI/PNI encryption domain (Lizard-encoded UUID) | `zkgroup::crypto::{uid_struct, uid_encryption}` |
 | `profile_key_encryption`, `profile_key_commitment`, `profile_key` | Profile key encryption, commitment, version, access key | `zkgroup::crypto::profile_key_*`, `zkgroup::api::profiles` |
 | `group_params` | Master key → secret/public params, `UuidCiphertext`, `ProfileKeyCiphertext`, blob encryption | `zkgroup::api::groups` |
-| `timestamp` | `Timestamp`, seconds since the epoch, day alignment | `zkgroup::common::simple_types::Timestamp` |
 | `legacy_credentials` | Pre-zkcredential system params and credential key pairs (one `I` per key) | `zkgroup::crypto::credentials` |
+| `auth_credential` | Group auth credential with PNI (zkcredential form, version 3): issue, receive (with or without a PNI), present, verify | `zkgroup::api::auth` |
 | `server_params` | `ServerPublicParams` (production and staging embedded), `ServerSecretParams` (generation, notary signatures) | `zkgroup::api::server_params` |
 | `group_send_endorsement` | Group send endorsements and the `Group-Send-Token` (ADR 0009) | `zkgroup::api::groups::group_send_endorsement` |
 
@@ -34,11 +34,6 @@ helpers, control flow) is ours; read libsignal's source to learn the protocol, n
 it. Builder misuse (unsupported attribute counts, one key ID bound to two keys) returns
 `Error::Usage` instead of panicking.
 
-- **Auth credential with PNI (zkc)**: a zkcredential credential issued by
-  `ServerPublicParams::generic_credential_public_key()` (legacy mode) over the ACI and PNI
-  `UidStruct`s and the redemption time as a public attribute. Receive = `IssuanceStatement::receive`;
-  present = `PresentationProver` with both UIDs encrypted under the group's `uid_enc_key_pair`. Add `src/zkgroup/auth_credential.rs`, plus the server side (issue, verify)
-  for the fake server once `ServerSecretParams` exists.
 - **Expiring profile key credential** (needed to accept invitations and join by link): the
   pre-zkcredential construction (`zkgroup::crypto::{credentials, proofs,
   profile_key_credential_request}`), keyed by

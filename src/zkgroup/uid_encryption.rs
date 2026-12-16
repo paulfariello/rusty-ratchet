@@ -3,11 +3,13 @@
 use std::sync::LazyLock;
 
 use curve25519_dalek::ristretto::RistrettoPoint;
-use sha2::Sha256;
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
 use subtle::{ConditionallySelectable, ConstantTimeEq};
 
 use super::error::{Error, Result};
 use super::sho::{sho, ShoApi, ShoExt, ShoHmacSha256};
+use super::wire::wire_struct;
 use super::zkcredential::attributes::{self, EncryptionDomain, HiddenAttribute};
 use crate::{Aci, Pni, ServiceId};
 
@@ -21,7 +23,43 @@ pub struct UidStruct {
     pub(crate) M2: RistrettoPoint,
 }
 
+wire_struct!(UidStruct { uuid_bytes, M1, M2 });
+
+/// Namespace of the stand-in PNIs (a v7 UUID minted for the purpose by Signal).
+const FALSE_PNI_NAMESPACE: [u8; 16] = [
+    0x01, 0x9f, 0xaa, 0x2b, 0x7b, 0xcb, 0x70, 0xc2, 0xac, 0x7f, 0xcd, 0x77, 0x04, 0x14, 0x68, 0x9a,
+];
+
+/// RFC 9562 name-based UUID (version 5, SHA-1) over the concatenation of both name parts.
+pub(crate) fn v5_uuid(namespace: &[u8], first: &[u8], second: &[u8]) -> [u8; 16] {
+    let hash = Sha1::new()
+        .chain_update(namespace)
+        .chain_update(first)
+        .chain_update(second)
+        .finalize();
+    let mut uuid: [u8; 16] = hash[..16].try_into().expect("SHA-1 is 20 bytes");
+    uuid[6] = (uuid[6] & 0x0f) | 0x50;
+    uuid[8] = (uuid[8] & 0x3f) | 0x80;
+    uuid
+}
+
 impl UidStruct {
+    /// Stands in for the PNI of an account that has none, so credentials keep one shape. The
+    /// salt is hashed first so it reaches SHA-1 only indirectly.
+    pub fn for_false_pni_derived_from_aci(aci: Aci, salt: &[u8]) -> Self {
+        let hashed_salt = Sha256::digest(salt);
+        let false_pni = Pni::from_uuid_bytes(v5_uuid(
+            &FALSE_PNI_NAMESPACE,
+            &hashed_salt,
+            &aci.uuid_bytes(),
+        ));
+        Self {
+            // Never read back; zeros mark that it holds no real UUID.
+            uuid_bytes: [0; 16],
+            ..Self::from_service_id(false_pni.into())
+        }
+    }
+
     pub fn from_service_id(service_id: ServiceId) -> Self {
         let uuid_bytes = service_id.uuid_bytes();
         Self {
@@ -149,6 +187,20 @@ mod tests {
         assert_eq!(
             UidEncryptionDomain::decrypt(&key_pair, &ciphertext),
             Err(Error::Verification)
+        );
+    }
+
+    #[test]
+    fn false_pni_uses_an_rfc_9562_v5_uuid() {
+        let dns_namespace = unhex("6ba7b8109dad11d180b400c04fd430c8");
+        let expected = unhex("2ed6657de927568b95e12665a8aea6a2");
+        assert_eq!(
+            v5_uuid(&dns_namespace, b"www.example.com", b"").to_vec(),
+            expected
+        );
+        assert_eq!(
+            v5_uuid(&dns_namespace, b"www.", b"example.com").to_vec(),
+            expected
         );
     }
 }

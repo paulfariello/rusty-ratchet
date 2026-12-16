@@ -177,12 +177,10 @@ impl GroupSecretParams {
     }
 
     pub fn encrypt_service_id(&self, service_id: ServiceId) -> UuidCiphertext {
-        UuidCiphertext {
-            reserved: Reserved::default(),
-            ciphertext: self
-                .uid_enc_key_pair
+        UuidCiphertext::new(
+            self.uid_enc_key_pair
                 .encrypt(&UidStruct::from_service_id(service_id)),
-        }
+        )
     }
 
     pub fn decrypt_service_id(&self, ciphertext: UuidCiphertext) -> Result<ServiceId> {
@@ -195,10 +193,7 @@ impl GroupSecretParams {
         owner: Aci,
     ) -> ProfileKeyCiphertext {
         let attribute = ProfileKeyStruct::new(profile_key.bytes, owner.uuid_bytes());
-        ProfileKeyCiphertext {
-            reserved: Reserved::default(),
-            ciphertext: self.profile_key_enc_key_pair.encrypt(&attribute),
-        }
+        ProfileKeyCiphertext::new(self.profile_key_enc_key_pair.encrypt(&attribute))
     }
 
     pub fn decrypt_profile_key(
@@ -273,6 +268,24 @@ impl GroupSecretParams {
         plaintext.truncate(plaintext.len() - padding_len);
         plaintext.drain(..PADDING_LENGTH_LEN);
         Ok(plaintext)
+    }
+}
+
+impl UuidCiphertext {
+    pub(crate) fn new(ciphertext: uid_encryption::Ciphertext) -> Self {
+        Self {
+            reserved: Reserved::default(),
+            ciphertext,
+        }
+    }
+}
+
+impl ProfileKeyCiphertext {
+    pub(crate) fn new(ciphertext: profile_key_encryption::Ciphertext) -> Self {
+        Self {
+            reserved: Reserved::default(),
+            ciphertext,
+        }
     }
 }
 
