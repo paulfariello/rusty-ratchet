@@ -106,7 +106,7 @@ fn send_both(state: &[u8], seed: u64) -> std::result::Result<Sent, Error> {
     match (ours, theirs) {
         (Ok(ours), Ok(theirs)) => {
             assert_eq!(ours.message, theirs.msg, "message");
-            assert_eq!(ours.key, theirs.key, "send key");
+            assert_eq!(ours.key.as_deref(), theirs.key.as_ref(), "send key");
             assert_eq!(ours.state, theirs.state, "state after send");
             Ok(ours)
         }
@@ -124,7 +124,7 @@ fn recv_both(state: &[u8], message: &[u8]) -> std::result::Result<Received, Erro
     let theirs = spqr::recv(&state.to_vec(), &message.to_vec());
     match (ours, theirs) {
         (Ok(ours), Ok(theirs)) => {
-            assert_eq!(ours.key, theirs.key, "recv key");
+            assert_eq!(ours.key.as_deref(), theirs.key.as_ref(), "recv key");
             assert_eq!(ours.state, theirs.state, "state after recv");
             Ok(ours)
         }
@@ -140,7 +140,7 @@ fn recv_both(state: &[u8], message: &[u8]) -> std::result::Result<Received, Erro
 struct Side {
     state: Vec<u8>,
     /// In flight towards this side: (message, key the sender used).
-    inbox: VecDeque<(Vec<u8>, Option<Vec<u8>>)>,
+    inbox: VecDeque<(Vec<u8>, Option<chain::Key>)>,
 }
 
 /// Each step one side sends; messages get delayed, reordered or dropped. Every

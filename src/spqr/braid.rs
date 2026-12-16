@@ -4,6 +4,7 @@
 //! then the roles swap. Every value travels as erasure coded chunks, one per message.
 
 use rand::{CryptoRng, Rng};
+use zeroize::Zeroizing;
 
 use super::auth::{epoch_secret, Authenticator, MAC_LEN};
 use super::erasure::{Chunk, Decoder, Encoder, CHUNK_SIZE};
@@ -115,7 +116,7 @@ pub(super) struct Base {
 
 /// States are named as in libsignal; the first five belong to the party sending
 /// keys this epoch, the others to the party sending ciphertexts.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) enum Braid {
     KeysUnsampled {
         base: Base,
@@ -123,24 +124,24 @@ pub(super) enum Braid {
     KeysSampled {
         base: Base,
         ek: Vec<u8>,
-        dk: Vec<u8>,
+        dk: Zeroizing<Vec<u8>>,
         sending_header: Encoder,
     },
     HeaderSent {
         base: Base,
-        dk: Vec<u8>,
+        dk: Zeroizing<Vec<u8>>,
         sending_ek: Encoder,
         receiving_ct1: Decoder,
     },
     Ct1Received {
         base: Base,
-        dk: Vec<u8>,
+        dk: Zeroizing<Vec<u8>>,
         ct1: Vec<u8>,
         sending_ek: Encoder,
     },
     EkSentCt1Received {
         base: Base,
-        dk: Vec<u8>,
+        dk: Zeroizing<Vec<u8>>,
         ct1: Vec<u8>,
         receiving_ct2: Decoder,
     },
@@ -156,14 +157,14 @@ pub(super) enum Braid {
     Ct1Sampled {
         base: Base,
         header: Vec<u8>,
-        encaps_state: Vec<u8>,
+        encaps_state: Zeroizing<Vec<u8>>,
         ct1: Vec<u8>,
         sending_ct1: Encoder,
         receiving_ek: Decoder,
     },
     EkReceivedCt1Sampled {
         base: Base,
-        encaps_state: Vec<u8>,
+        encaps_state: Zeroizing<Vec<u8>>,
         ek: Vec<u8>,
         ct1: Vec<u8>,
         sending_ct1: Encoder,
@@ -171,7 +172,7 @@ pub(super) enum Braid {
     Ct1Acknowledged {
         base: Base,
         header: Vec<u8>,
-        encaps_state: Vec<u8>,
+        encaps_state: Zeroizing<Vec<u8>>,
         ct1: Vec<u8>,
         receiving_ek: Decoder,
     },
@@ -183,7 +184,7 @@ pub(super) enum Braid {
 
 pub(super) struct EpochSecret {
     pub epoch: Epoch,
-    pub secret: Vec<u8>,
+    pub secret: Zeroizing<Vec<u8>>,
 }
 
 fn decoder(len: usize) -> Decoder {
@@ -199,6 +200,28 @@ fn ct2_encoder(base: &Base, ek: &[u8], encaps_state: &[u8], ct1: &[u8]) -> Resul
     let ct2 = kem768::encapsulate2(ek, encaps_state)?;
     let mac = base.auth.mac_ciphertext(base.epoch, &[ct1, &ct2].concat());
     Ok(encoder(&[ct2, mac].concat()))
+}
+
+impl std::fmt::Debug for Braid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let state = match self {
+            Self::KeysUnsampled { .. } => "KeysUnsampled",
+            Self::KeysSampled { .. } => "KeysSampled",
+            Self::HeaderSent { .. } => "HeaderSent",
+            Self::Ct1Received { .. } => "Ct1Received",
+            Self::EkSentCt1Received { .. } => "EkSentCt1Received",
+            Self::NoHeaderReceived { .. } => "NoHeaderReceived",
+            Self::HeaderReceived { .. } => "HeaderReceived",
+            Self::Ct1Sampled { .. } => "Ct1Sampled",
+            Self::EkReceivedCt1Sampled { .. } => "EkReceivedCt1Sampled",
+            Self::Ct1Acknowledged { .. } => "Ct1Acknowledged",
+            Self::Ct2Sampled { .. } => "Ct2Sampled",
+        };
+        f.debug_struct("Braid")
+            .field("state", &state)
+            .field("epoch", &self.epoch())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Braid {
@@ -330,10 +353,7 @@ impl Braid {
                     sending_ct1,
                     receiving_ek,
                 };
-                let secret = EpochSecret {
-                    epoch,
-                    secret: secret.to_vec(),
-                };
+                let secret = EpochSecret { epoch, secret };
                 (next, Payload::Ct1(chunk), Some(secret))
             }
             Self::Ct1Sampled {
@@ -484,7 +504,7 @@ impl Braid {
                         )?;
                         secret = Some(EpochSecret {
                             epoch: base.epoch,
-                            secret: epoch_secret.to_vec(),
+                            secret: epoch_secret,
                         });
                         Self::NoHeaderReceived {
                             base: Base {
@@ -662,9 +682,9 @@ fn receiving(uc: proto::Unchunked, decoder: &Decoder) -> proto::Receiving {
 
 const NONE: &[u8] = &[];
 
-fn encaps_state_of(value: &[u8]) -> Result<Vec<u8>, Error> {
+fn encaps_state_of(value: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
     if kem768::encaps_state_is_usable(value) {
-        Ok(value.to_vec())
+        Ok(Zeroizing::new(value.to_vec()))
     } else {
         Err(Error::StateDecode)
     }
@@ -813,7 +833,7 @@ impl Braid {
                 let (base, uc) = base_of(&s.uc)?;
                 Self::KeysSampled {
                     ek: sized(&uc.field3, EK_LEN)?,
-                    dk: sized(&uc.field4, DK_LEN)?,
+                    dk: Zeroizing::new(sized(&uc.field4, DK_LEN)?),
                     sending_header: encoder_of(&s.encoder)?,
                     base,
                 }
@@ -821,7 +841,7 @@ impl Braid {
             P::HeaderSent(s) => {
                 let (base, uc) = base_of(&s.uc)?;
                 Self::HeaderSent {
-                    dk: sized(&uc.field3, DK_LEN)?,
+                    dk: Zeroizing::new(sized(&uc.field3, DK_LEN)?),
                     sending_ek: encoder_of(&s.encoder)?,
                     receiving_ct1: decoder_of(&s.decoder, CT1_LEN)?,
                     base,
@@ -830,7 +850,7 @@ impl Braid {
             P::Ct1Received(s) => {
                 let (base, uc) = base_of(&s.uc)?;
                 Self::Ct1Received {
-                    dk: sized(&uc.field3, DK_LEN)?,
+                    dk: Zeroizing::new(sized(&uc.field3, DK_LEN)?),
                     ct1: sized(&uc.field4, CT1_LEN)?,
                     sending_ek: encoder_of(&s.encoder)?,
                     base,
@@ -839,7 +859,7 @@ impl Braid {
             P::EkSentCt1Received(s) => {
                 let (base, uc) = base_of(&s.uc)?;
                 Self::EkSentCt1Received {
-                    dk: sized(&uc.field3, DK_LEN)?,
+                    dk: Zeroizing::new(sized(&uc.field3, DK_LEN)?),
                     ct1: sized(&uc.field4, CT1_LEN)?,
                     receiving_ct2: decoder_of(&s.decoder, CT2_AND_MAC)?,
                     base,
@@ -965,10 +985,10 @@ mod tests {
             let (next, payload, secret) = from.clone().send(&mut rng()).unwrap();
             let epoch = from.epoch();
             *from = Braid::from_proto(&next.to_proto()).unwrap();
-            from_secrets.extend(secret.map(|s| (s.epoch, s.secret)));
+            from_secrets.extend(secret.map(|s| (s.epoch, s.secret.to_vec())));
             let (next, secret) = to.clone().recv(epoch, &payload).unwrap();
             *to = Braid::from_proto(&next.to_proto()).unwrap();
-            to_secrets.extend(secret.map(|s| (s.epoch, s.secret)));
+            to_secrets.extend(secret.map(|s| (s.epoch, s.secret.to_vec())));
         }
         for _ in 0..200 {
             step(&mut a, &mut b, &mut a_secrets, &mut b_secrets);

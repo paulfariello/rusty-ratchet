@@ -18,7 +18,7 @@ pub(super) const ENCAPS_STATE_LEN: usize = 2080;
 pub(super) struct Keys {
     pub header: Vec<u8>,
     pub ek: Vec<u8>,
-    pub dk: Vec<u8>,
+    pub dk: Zeroizing<Vec<u8>>,
 }
 
 pub(super) fn generate<R: CryptoRng + Rng>(csprng: &mut R) -> Keys {
@@ -28,7 +28,7 @@ pub(super) fn generate<R: CryptoRng + Rng>(csprng: &mut R) -> Keys {
     Keys {
         header: pair.pk1().to_vec(),
         ek: pair.pk2().to_vec(),
-        dk: pair.sk().to_vec(),
+        dk: Zeroizing::new(pair.sk().to_vec()),
     }
 }
 
@@ -39,7 +39,7 @@ pub(super) fn ek_matches_header(ek: &[u8], header: &[u8]) -> bool {
 pub(super) struct Encapsulated {
     pub ct1: Vec<u8>,
     /// What `encapsulate2` needs once the rest of the key arrives.
-    pub state: Vec<u8>,
+    pub state: Zeroizing<Vec<u8>>,
     pub secret: Zeroizing<Vec<u8>>,
 }
 
@@ -49,7 +49,7 @@ pub(super) fn encapsulate1<R: CryptoRng + Rng>(
 ) -> Result<Encapsulated, Error> {
     let mut randomness = Zeroizing::new([0u8; 32]);
     csprng.fill_bytes(&mut *randomness);
-    let mut state = vec![0u8; ENCAPS_STATE_LEN];
+    let mut state = Zeroizing::new(vec![0u8; ENCAPS_STATE_LEN]);
     let mut secret = Zeroizing::new(vec![0u8; 32]);
     let ct1 = incremental::encapsulate1(header, *randomness, &mut state, &mut secret)
         .map_err(|_| Error::ErroneousData)?;

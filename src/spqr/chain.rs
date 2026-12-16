@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 use hkdf::Hkdf;
 use sha2::Sha256;
+use zeroize::Zeroizing;
 
 use super::{proto, Direction, Epoch, Error};
 
@@ -15,6 +16,8 @@ pub(super) fn hkdf(salt: &[u8], ikm: &[u8], info: &[&[u8]], okm: &mut [u8]) {
 }
 
 const ZERO_SALT: [u8; 32] = [0; 32];
+/// A message key; empty means none.
+pub(super) type Key = Zeroizing<Vec<u8>>;
 const KEY_LEN: usize = 32;
 /// A stored skipped key: the big endian counter then the key.
 const RECORD_LEN: usize = 4 + KEY_LEN;
@@ -65,40 +68,38 @@ impl ChainParams {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct HalfChain {
     counter: u32,
     /// Empty once a send chain is retired.
-    next: Vec<u8>,
+    next: Zeroizing<Vec<u8>>,
     /// Skipped keys, unordered.
-    skipped: Vec<u8>,
+    skipped: Zeroizing<Vec<u8>>,
 }
 
 impl HalfChain {
     fn new(seed: &[u8]) -> Self {
         Self {
             counter: 0,
-            next: seed.to_vec(),
-            skipped: Vec::new(),
+            next: Zeroizing::new(seed.to_vec()),
+            skipped: Zeroizing::new(Vec::new()),
         }
     }
 
-    fn step(next: &mut [u8], counter: &mut u32) -> (u32, [u8; KEY_LEN]) {
+    fn step(next: &mut [u8], counter: &mut u32) -> (u32, Key) {
         *counter += 1;
-        let mut okm = [0u8; 2 * KEY_LEN];
+        let mut okm = Zeroizing::new([0u8; 2 * KEY_LEN]);
         hkdf(
             &ZERO_SALT,
             next,
             &[&counter.to_be_bytes(), b"Signal PQ Ratchet V1 Chain Next"],
-            &mut okm,
+            &mut *okm,
         );
         next.copy_from_slice(&okm[..KEY_LEN]);
-        let mut key = [0u8; KEY_LEN];
-        key.copy_from_slice(&okm[KEY_LEN..]);
-        (*counter, key)
+        (*counter, Zeroizing::new(okm[KEY_LEN..].to_vec()))
     }
 
-    fn next_key(&mut self) -> Result<(u32, Vec<u8>), Error> {
+    fn next_key(&mut self) -> Result<(u32, Key), Error> {
         if self.next.len() != KEY_LEN {
             return Err(Error::StateDecode);
         }
@@ -106,7 +107,7 @@ impl HalfChain {
             return Err(Error::KeyJump);
         }
         let (counter, key) = Self::step(&mut self.next, &mut self.counter);
-        Ok((counter, key.to_vec()))
+        Ok((counter, key))
     }
 
     fn remove_record(&mut self, at: usize) {
@@ -117,7 +118,7 @@ impl HalfChain {
         self.skipped.truncate(last);
     }
 
-    fn take_skipped(&mut self, at: u32, params: ChainParams) -> Result<Vec<u8>, Error> {
+    fn take_skipped(&mut self, at: u32, params: ChainParams) -> Result<Key, Error> {
         if at.saturating_add(params.max_ooo_keys) < self.counter {
             return Err(Error::KeyTrimmed);
         }
@@ -126,7 +127,7 @@ impl HalfChain {
             .step_by(RECORD_LEN)
             .find(|&i| self.skipped[i..i + 4] == wanted)
             .ok_or(Error::KeyAlreadyUsed)?;
-        let key = self.skipped[position + 4..position + RECORD_LEN].to_vec();
+        let key = Zeroizing::new(self.skipped[position + 4..position + RECORD_LEN].to_vec());
         self.remove_record(position);
         Ok(key)
     }
@@ -149,7 +150,7 @@ impl HalfChain {
         }
     }
 
-    fn key(&mut self, at: u32, params: ChainParams) -> Result<Vec<u8>, Error> {
+    fn key(&mut self, at: u32, params: ChainParams) -> Result<Key, Error> {
         if at < self.counter {
             return self.take_skipped(at, params);
         }
@@ -165,6 +166,15 @@ impl HalfChain {
         if at > self.counter.saturating_add(params.max_ooo_keys) {
             self.skipped.clear();
         }
+        // Growing in place would leave unzeroized copies of the keys behind.
+        let skipping = (at - self.counter - 1).min(params.max_ooo_keys) as usize;
+        if self.skipped.capacity() < self.skipped.len() + skipping * RECORD_LEN {
+            let mut grown = Zeroizing::new(Vec::with_capacity(
+                self.skipped.len() + skipping * RECORD_LEN,
+            ));
+            grown.extend_from_slice(&self.skipped);
+            self.skipped = grown;
+        }
         while at > self.counter + 1 {
             let (counter, key) = Self::step(&mut self.next, &mut self.counter);
             if counter.saturating_add(params.max_ooo_keys) >= at {
@@ -173,14 +183,14 @@ impl HalfChain {
             }
         }
         self.trim(params);
-        Ok(Self::step(&mut self.next, &mut self.counter).1.to_vec())
+        Ok(Self::step(&mut self.next, &mut self.counter).1)
     }
 
     fn to_proto(&self) -> proto::EpochDirection {
         proto::EpochDirection {
             ctr: self.counter,
-            next: self.next.clone(),
-            prev: self.skipped.clone(),
+            next: self.next.to_vec(),
+            prev: self.skipped.to_vec(),
         }
     }
 
@@ -192,13 +202,13 @@ impl HalfChain {
         }
         Ok(Self {
             counter: stored.ctr,
-            next: stored.next.clone(),
-            skipped: stored.prev.clone(),
+            next: Zeroizing::new(stored.next.clone()),
+            skipped: Zeroizing::new(stored.prev.clone()),
         })
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct EpochChains {
     send: HalfChain,
     recv: HalfChain,
@@ -218,32 +228,32 @@ impl EpochChains {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) struct Chain {
     direction: Direction,
     current_epoch: Epoch,
     send_epoch: Epoch,
     /// Oldest first; the last one is `current_epoch`.
     epochs: VecDeque<EpochChains>,
-    next_root: Vec<u8>,
+    next_root: Zeroizing<Vec<u8>>,
     params: ChainParams,
 }
 
 impl Chain {
     pub fn new(initial_key: &[u8], direction: Direction, params: ChainParams) -> Self {
-        let mut okm = [0u8; 96];
+        let mut okm = Zeroizing::new([0u8; 96]);
         hkdf(
             &ZERO_SALT,
             initial_key,
             &[b"Signal PQ Ratchet V1 Chain  Start"],
-            &mut okm,
+            &mut *okm,
         );
         Self {
             direction,
             current_epoch: 0,
             send_epoch: 0,
             epochs: VecDeque::from([EpochChains::from_kdf(&okm, direction)]),
-            next_root: okm[..32].to_vec(),
+            next_root: Zeroizing::new(okm[..32].to_vec()),
             params,
         }
     }
@@ -256,15 +266,15 @@ impl Chain {
         if epoch != next {
             return Err(Error::EpochOutOfRange);
         }
-        let mut okm = [0u8; 96];
+        let mut okm = Zeroizing::new([0u8; 96]);
         hkdf(
             &self.next_root,
             secret,
             &[b"Signal PQ Ratchet V1 Chain Add Epoch"],
-            &mut okm,
+            &mut *okm,
         );
         self.current_epoch = epoch;
-        self.next_root = okm[..32].to_vec();
+        self.next_root = Zeroizing::new(okm[..32].to_vec());
         self.epochs
             .push_back(EpochChains::from_kdf(&okm, self.direction));
         Ok(())
@@ -283,7 +293,7 @@ impl Chain {
 
     /// Moving to a newer send epoch retires the older send chains and drops all
     /// but one epoch before it.
-    pub fn send_key(&mut self, epoch: Epoch) -> Result<(u32, Vec<u8>), Error> {
+    pub fn send_key(&mut self, epoch: Epoch) -> Result<(u32, Key), Error> {
         if epoch < self.send_epoch {
             return Err(Error::EpochOutOfRange);
         }
@@ -303,7 +313,7 @@ impl Chain {
 
     /// Counter 0 of epoch 0 is what a peer on a newer SPQR version sends before
     /// any epoch completed: it yields no key, but only while few keys were used.
-    pub fn recv_key(&mut self, epoch: Epoch, counter: u32) -> Result<Vec<u8>, Error> {
+    pub fn recv_key(&mut self, epoch: Epoch, counter: u32) -> Result<Key, Error> {
         let position = self.position(epoch)?;
         if epoch == 0 && counter == 0 {
             let used = self
@@ -313,7 +323,7 @@ impl Chain {
             return if used >= self.params.max_ooo_keys {
                 Err(Error::KeyTrimmed)
             } else {
-                Ok(Vec::new())
+                Ok(Zeroizing::new(Vec::new()))
             };
         }
         self.epochs[position].recv.key(counter, self.params)
@@ -331,7 +341,7 @@ impl Chain {
                     recv: Some(e.recv.to_proto()),
                 })
                 .collect(),
-            next_root: self.next_root.clone(),
+            next_root: self.next_root.to_vec(),
             send_epoch: self.send_epoch,
             params: Some(self.params.to_proto()),
         }
@@ -360,9 +370,29 @@ impl Chain {
                     })
                 })
                 .collect::<Result<_, Error>>()?,
-            next_root: stored.next_root.clone(),
+            next_root: Zeroizing::new(stored.next_root.clone()),
             params: ChainParams::from_proto(stored.params.as_ref().ok_or(Error::StateDecode)?)?,
         })
+    }
+}
+
+impl std::fmt::Debug for HalfChain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HalfChain")
+            .field("counter", &self.counter)
+            .field("skipped", &(self.skipped.len() / RECORD_LEN))
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Chain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Chain")
+            .field("direction", &self.direction)
+            .field("current_epoch", &self.current_epoch)
+            .field("send_epoch", &self.send_epoch)
+            .field("epochs", &self.epochs.len())
+            .finish_non_exhaustive()
     }
 }
 

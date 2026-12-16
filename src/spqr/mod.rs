@@ -16,6 +16,7 @@ mod proto;
 
 use prost::Message;
 use rand::{CryptoRng, Rng};
+use zeroize::Zeroizing;
 
 use braid::{decode_varint, encode_varint, Braid, Payload};
 use chain::Chain;
@@ -118,12 +119,12 @@ pub(crate) struct Params<'a> {
 pub(crate) struct Sent {
     pub state: Vec<u8>,
     pub message: Vec<u8>,
-    pub key: Option<Vec<u8>>,
+    pub key: Option<Zeroizing<Vec<u8>>>,
 }
 
 pub(crate) struct Received {
     pub state: Vec<u8>,
-    pub key: Option<Vec<u8>>,
+    pub key: Option<Zeroizing<Vec<u8>>>,
 }
 
 fn decode_state(state: &[u8]) -> Result<proto::PqRatchetState, Error> {
@@ -193,7 +194,7 @@ fn chain_from(
     }
 }
 
-fn non_empty(key: Vec<u8>) -> Option<Vec<u8>> {
+fn non_empty(key: Zeroizing<Vec<u8>>) -> Option<Zeroizing<Vec<u8>>> {
     (!key.is_empty()).then_some(key)
 }
 
@@ -219,7 +220,7 @@ pub(crate) fn send<R: CryptoRng + Rng>(state: &[u8], csprng: &mut R) -> Result<S
     };
     let (counter, key, chain) = match chain {
         None if epoch_secret.is_some() => return Err(Error::ChainNotAvailable),
-        None => (0, Vec::new(), None),
+        None => (0, Zeroizing::new(Vec::new()), None),
         Some(mut chain) => {
             if let Some(secret) = epoch_secret {
                 chain.add_epoch(secret.epoch, &secret.secret)?;

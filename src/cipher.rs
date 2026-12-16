@@ -67,7 +67,10 @@ pub fn message_encrypt_with_policy<S: CryptoStore, R: CryptoRng + Rng>(
     let chain_key = state.sender_chain_key()?;
     let (message_keys, spqr_sent) = if state.uses_spqr_derivation() {
         let sent = spqr::send(state.pq_ratchet_state(), csprng)?;
-        let keys = MessageKeys::derive(&chain_key.message_key_seed(), sent.key.as_deref());
+        let keys = MessageKeys::derive(
+            &chain_key.message_key_seed(),
+            sent.key.as_ref().map(|key| key.as_slice()),
+        );
         (keys, Some(sent))
     } else {
         (chain_key.message_keys(), None)
@@ -362,7 +365,8 @@ fn authenticate<R: CryptoRng + Rng>(
     let message_keys = pending.complete(
         spqr_received
             .as_ref()
-            .and_then(|received| received.key.as_deref()),
+            .and_then(|received| received.key.as_ref())
+            .map(|key| key.as_slice()),
     )?;
 
     let their_identity = state.remote_identity_key()?;
