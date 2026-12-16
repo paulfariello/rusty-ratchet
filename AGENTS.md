@@ -29,6 +29,9 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
 - TDD: write the failing test first. Every new primitive must pass a libsignal oracle test before merge.
 - libsignal is a **dev-dependency oracle only**, never a runtime dependency. Never copy libsignal
   (AGPL) or other GPL Signal code; write from the public specifications.
+- The crate is published on crates.io without its oracle tests (ADR 0013): a new test-only file
+  using an oracle goes in `Cargo.toml`'s `exclude`; check with `cargo package --list`.
+- Store implementations report failures with `Error::store` (ADR 0002); never add anyhow back.
 - Comments: default to none; only *why*, never *what*. No banners, no TODO without an owner.
 - Run `pre-commit run --all-files` and `cargo test` (default features) before every commit;
   the hooks build and test with `--all-features`.

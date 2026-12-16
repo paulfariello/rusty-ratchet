@@ -3,11 +3,27 @@
 [package]
 name = "signal-crypto"
 version = "0.1.0"
-description = "Signal protocol cryptography (X3DH, Double Ratchet, Signal messages) without libsignal."
+description = "Signal protocol cryptography in pure Rust, without libsignal: X3DH and PQXDH, Double Ratchet and SPQR, sealed sender, sender keys and zkgroup."
 authors = ["Paul Fariello <paul@fariello.eu>"]
 edition = "2021"
 license = "MPL-2.0"
 readme = "README.md"
+keywords = ["signal", "double-ratchet", "pqxdh", "omemo", "e2ee"]
+categories = ["cryptography"]
+# The libsignal oracle tests and their fixtures need git-only dev-dependencies that a
+# published crate cannot have, so they stay in the repository.
+exclude = [
+    "/src/interop/",
+    "/src/fixtures/",
+    "/src/spqr/tests.rs",
+    "/src/zkgroup/oracle.rs",
+    "/src/zkgroup/test_util.rs",
+    "/docs/adr/",
+    "/AGENTS.md",
+    "/CLAUDE.md",
+    "/.pre-commit-config.yaml",
+    "/rust-toolchain.toml",
+]
 
 [features]
 default = []
