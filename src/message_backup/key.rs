@@ -88,18 +88,10 @@ impl MessageBackupKey {
         Self { hmac_key, aes_key }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the archive cipher is the only reader")
-    )]
     pub(crate) fn hmac_key(&self) -> &[u8; Self::HMAC_KEY_LEN] {
         &self.hmac_key
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the archive cipher is the only reader")
-    )]
     pub(crate) fn aes_key(&self) -> &[u8; Self::AES_KEY_LEN] {
         &self.aes_key
     }

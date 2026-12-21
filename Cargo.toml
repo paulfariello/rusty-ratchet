@@ -31,7 +31,7 @@ default = []
 zkgroup = ["dep:aes-gcm-siv", "dep:sha1", "curve25519-dalek/lizard"]
 sealed-sender = ["dep:aes-gcm-siv", "dep:ctr"]
 sender-keys = []
-message-backup = []
+message-backup = ["aes/zeroize", "cbc/zeroize", "hmac/zeroize", "sha2/zeroize"]
 
 [dependencies]
 aes = "0.9"

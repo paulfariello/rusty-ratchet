@@ -13,7 +13,8 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
   checks it byte for byte against Signal's `spqr` crate.
 - `src/sealed_sender/` — feature `sealed-sender`: certificates, v1 and v2 envelopes (ADR 0004).
 - `src/sender_keys/` — group messaging, feature `sender-keys` (ADR 0005).
-- `src/message_backup/` — feature `message-backup`: backup keys for link and sync (ADR 0014).
+- `src/message_backup/` — feature `message-backup`: backup keys and the streaming archive cipher
+  for link and sync (ADR 0014, 0015).
 - `src/decryption_error.rs` — retry requests: `DecryptionErrorMessage`, `PlaintextContent` (ADR 0012).
 - `src/service_id.rs` — `Aci`/`Pni`/`ServiceId` with libsignal's binary encodings.
 - `src/zkgroup/` — `zkgroup` feature; layers and how to add credential kinds in `docs/zkgroup.md` (ADR 0008).

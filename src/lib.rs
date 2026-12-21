@@ -1,7 +1,7 @@
 //! Signal protocol cryptography: identity keys, X3DH and PQXDH, Double Ratchet and SPQR,
 //! Signal v3 and v4 messages, retry requests and safety numbers, plus sealed sender and sender
-//! keys behind the `sealed-sender` and `sender-keys` features, and message backup keys behind
-//! `message-backup`.
+//! keys behind the `sealed-sender` and `sender-keys` features, and message backup keys and
+//! archives behind `message-backup`.
 
 mod address;
 mod cipher;
@@ -45,7 +45,10 @@ pub use fingerprint::{
 pub use identity::{IdentityKey, IdentityKeyPair};
 pub use message::CiphertextMessage;
 #[cfg(feature = "message-backup")]
-pub use message_backup::{BackupId, BackupKey, MessageBackupKey};
+pub use message_backup::{
+    authenticate, seal, ArchiveError, Authenticated, BackupId, BackupKey, Decryptor,
+    MessageBackupKey,
+};
 pub use policy::ProtocolPolicy;
 pub use service_id::{Aci, Pni, ServiceId};
 pub use session::{process_pq_prekey_bundle, process_prekey_bundle};
