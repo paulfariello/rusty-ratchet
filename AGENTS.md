@@ -24,8 +24,8 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
   golden fixtures in `src/fixtures/`, wire layout, hostile inputs, limits) and against a recent
   libsignal (`libsignal_protocol_recent`, ADR 0003) for newer primitives such as safety numbers,
   sealed sender, PQXDH, SPQR and retry requests (`pq.rs`, `pq_hostile.rs`, `kem.rs`, `retry.rs`;
-  ADR 0006, 0011, 0012), and backup keys against `libsignal-account-keys` and
-  `libsignal-message-backup` (`message_backup.rs`, ADR 0014).
+  ADR 0006, 0011, 0012), and backup keys and archives against `libsignal-account-keys`
+  and `libsignal-message-backup` (`message_backup.rs`, ADR 0014, 0015).
   Feature-gated code is tested with `cargo test --all-features`.
 
 ## Rules

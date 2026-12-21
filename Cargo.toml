@@ -51,10 +51,13 @@ subtle = { version = "2.6", features = ["const-generics"] }
 zeroize = "1.9"
 
 [dev-dependencies]
+flate2 = "1.1"
 futures = "^0.3"
 rand07 = { package = "rand", version = "0.7.3" }
 rand09 = { package = "rand", version = "0.9" }
 uuid = "1"
+# libsignal-message-backup's generated proto types, to write the oracle's frames.
+protobuf = "3.7"
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.20.0" }
 # A recent release, for primitives added after v0.20 or whose wire format changed since.
 libsignal-protocol-recent = { package = "libsignal-protocol", git = "https://github.com/signalapp/libsignal", tag = "v0.109.3", features = ["mlkem1024"] }
