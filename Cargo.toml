@@ -70,3 +70,8 @@ libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", tag =
 libsignal-message-backup = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3", features = ["test-util"] }
 # libsignal's SPQR, the exact tag that release pins, as an oracle for the braid and its state format.
 spqr = { git = "https://github.com/signalapp/SparsePostQuantumRatchet.git", tag = "v1.7.0" }
+
+# Line tables keep file:line in panics and backtraces at a fraction of full debuginfo's size.
+# The test profile inherits from dev.
+[profile.dev]
+debug = "line-tables-only"
