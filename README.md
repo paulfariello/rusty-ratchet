@@ -28,8 +28,11 @@ Implemented today:
   presentation, group params from a master key, ACI/PNI and profile key encryption, profile key
   commitments, versions and access keys, group blob encryption, auth and expiring profile key
   credentials, group send endorsements, and Signal's production and staging `ServerPublicParams`
+- Message backups (feature `message-backup`): the backup id and message backup keys of a link
+  and sync archive
 
-Heavy optional parts sit behind the `zkgroup`, `sealed-sender` and `sender-keys` cargo features.
+Heavy optional parts sit behind the `zkgroup`, `sealed-sender`, `sender-keys` and `message-backup`
+cargo features.
 
 ## Stores and errors
 

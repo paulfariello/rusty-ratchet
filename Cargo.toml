@@ -18,6 +18,7 @@ exclude = [
     "/src/spqr/tests.rs",
     "/src/zkgroup/oracle.rs",
     "/src/zkgroup/test_util.rs",
+    "/src/interop/message_backup.rs",
     "/docs/adr/",
     "/AGENTS.md",
     "/CLAUDE.md",
@@ -30,6 +31,7 @@ default = []
 zkgroup = ["dep:aes-gcm-siv", "dep:sha1", "curve25519-dalek/lizard"]
 sealed-sender = ["dep:aes-gcm-siv", "dep:ctr"]
 sender-keys = []
+message-backup = []
 
 [dependencies]
 aes = "0.9"
@@ -60,5 +62,8 @@ zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 libsignal-core = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 poksho = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 zkcredential = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
+libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
+# `test-util` exposes the export helpers the archive oracle tests use.
+libsignal-message-backup = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3", features = ["test-util"] }
 # libsignal's SPQR, the exact tag that release pins, as an oracle for the braid and its state format.
 spqr = { git = "https://github.com/signalapp/SparsePostQuantumRatchet.git", tag = "v1.7.0" }

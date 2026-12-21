@@ -22,6 +22,8 @@ mod golden;
 mod hostile;
 mod kem;
 mod limits;
+#[cfg(feature = "message-backup")]
+mod message_backup;
 mod pq;
 mod pq_hostile;
 mod retry;
