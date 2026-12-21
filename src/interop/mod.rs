@@ -24,6 +24,8 @@ mod kem;
 mod limits;
 #[cfg(feature = "message-backup")]
 mod message_backup;
+#[cfg(feature = "message-backup")]
+mod message_backup_fixtures;
 mod pq;
 mod pq_hostile;
 mod retry;
