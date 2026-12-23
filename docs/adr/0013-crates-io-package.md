@@ -33,3 +33,4 @@ the golden fixtures they read (`src/fixtures/`) would still be shipped.
   --list` will show it.
 - The crate name `signal-crypto` looked free on crates.io (only `signal-crypto-syft` is close);
   the owner must claim it at first publish.
+  ADR 0016 renamed the crate `rusty-ratchet` before any publish.

@@ -1,7 +1,12 @@
-# signal-crypto
+# rusty-ratchet
 
 Signal protocol cryptography in pure Rust, without a dependency on libsignal, so that it can be
-published on crates.io.
+published on crates.io. Formerly named `signal-crypto`.
+
+> **Warning: probably not for production use.** rusty-ratchet builds on well-known cryptographic
+> primitives and is checked against libsignal as a test oracle, but the crate as a whole has not
+> been reviewed by a cryptographer. It exists only because publishing a crate that depends on
+> Signal's official implementation (libsignal) is impractical.
 
 Implemented today:
 
@@ -36,12 +41,12 @@ cargo features.
 
 ## Stores and errors
 
-Every fallible call returns `signal_crypto::Result`, whose `Error` callers can match on (for
+Every fallible call returns `rusty_ratchet::Result`, whose `Error` callers can match on (for
 instance `Error::is_missing_session`). A `CryptoStore` or `SenderKeyStore` implementation reports
 its own failures with `Error::store(err)`, which accepts any `std::error::Error + Send + Sync`, a
 `String` or a `&str` and keeps it as the error's `source()`. A crate `Error` passed to it comes back
 unchanged, so an undecodable record raised under the store is still recognised. Callers using
-anyhow downcast to `signal_crypto::Error` first (ADR 0002).
+anyhow downcast to `rusty_ratchet::Error` first (ADR 0002).
 
 ## Testing
 
