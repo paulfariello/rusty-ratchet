@@ -1,9 +1,9 @@
 [workspace]
 
 [package]
-name = "signal-crypto"
+name = "rusty-ratchet"
 version = "0.1.0"
-description = "Signal protocol cryptography in pure Rust, without libsignal: X3DH and PQXDH, Double Ratchet and SPQR, sealed sender, sender keys and zkgroup."
+description = "Signal protocol cryptography in pure Rust, without libsignal: X3DH and PQXDH, Double Ratchet and SPQR, sealed sender, sender keys and zkgroup. Not reviewed by a cryptographer: probably not for production."
 authors = ["Paul Fariello <paul@fariello.eu>"]
 edition = "2021"
 license = "MPL-2.0"

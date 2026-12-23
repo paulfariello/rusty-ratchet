@@ -2,6 +2,11 @@
 //! Signal v3 and v4 messages, retry requests and safety numbers, plus sealed sender and sender
 //! keys behind the `sealed-sender` and `sender-keys` features, and message backup keys and
 //! archives behind `message-backup`.
+//!
+//! **Probably not for production use.** This crate builds on well-known cryptographic primitives
+//! and is checked against libsignal as a test oracle, but the crate as a whole has not been
+//! reviewed by a cryptographer. It exists only because publishing a crate that depends on
+//! Signal's official implementation (libsignal) is impractical.
 
 mod address;
 mod cipher;

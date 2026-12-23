@@ -1789,7 +1789,7 @@ dependencies = [
  "serde",
  "serde_with",
  "sha2 0.11.1",
- "signal-crypto 0.1.0 (git+https://github.com/signalapp/libsignal?tag=v0.109.3)",
+ "signal-crypto",
  "static_assertions",
  "strum",
  "subtle",
@@ -1844,7 +1844,7 @@ dependencies = [
  "rayon",
  "serde",
  "sha2 0.11.1",
- "signal-crypto 0.1.0 (git+https://github.com/signalapp/libsignal?tag=v0.109.3)",
+ "signal-crypto",
  "spqr",
  "subtle",
  "thiserror 2.0.21",
@@ -2634,6 +2634,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
+name = "rusty-ratchet"
+version = "0.1.0"
+dependencies = [
+ "aes 0.9.4",
+ "aes-gcm-siv 0.12.1",
+ "cbc",
+ "ctr 0.10.1",
+ "curve25519-dalek 5.1.0",
+ "flate2",
+ "futures",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "libcrux-ml-kem 0.0.13",
+ "libsignal-account-keys",
+ "libsignal-core",
+ "libsignal-message-backup",
+ "libsignal-protocol 0.1.0 (git+https://github.com/signalapp/libsignal?tag=v0.109.3)",
+ "libsignal-protocol 0.1.0 (git+https://github.com/signalapp/libsignal?tag=v0.20.0)",
+ "log",
+ "poksho",
+ "prost 0.14.4",
+ "protobuf",
+ "rand 0.10.3",
+ "rand 0.7.3",
+ "rand 0.9.5",
+ "sha1",
+ "sha2 0.11.1",
+ "spqr",
+ "subtle",
+ "uuid",
+ "zeroize",
+ "zkcredential",
+ "zkgroup",
+]
+
+[[package]]
 name = "schemars"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2786,42 +2822,6 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
-name = "signal-crypto"
-version = "0.1.0"
-dependencies = [
- "aes 0.9.4",
- "aes-gcm-siv 0.12.1",
- "cbc",
- "ctr 0.10.1",
- "curve25519-dalek 5.1.0",
- "flate2",
- "futures",
- "hkdf 0.13.0",
- "hmac 0.13.0",
- "libcrux-ml-kem 0.0.13",
- "libsignal-account-keys",
- "libsignal-core",
- "libsignal-message-backup",
- "libsignal-protocol 0.1.0 (git+https://github.com/signalapp/libsignal?tag=v0.109.3)",
- "libsignal-protocol 0.1.0 (git+https://github.com/signalapp/libsignal?tag=v0.20.0)",
- "log",
- "poksho",
- "prost 0.14.4",
- "protobuf",
- "rand 0.10.3",
- "rand 0.7.3",
- "rand 0.9.5",
- "sha1",
- "sha2 0.11.1",
- "spqr",
- "subtle",
- "uuid",
- "zeroize",
- "zkcredential",
- "zkgroup",
-]
 
 [[package]]
 name = "signal-crypto"
@@ -3127,7 +3127,7 @@ dependencies = [
  "prost-build 0.14.4",
  "rand 0.9.5",
  "sha2 0.11.1",
- "signal-crypto 0.1.0 (git+https://github.com/signalapp/libsignal?tag=v0.109.3)",
+ "signal-crypto",
  "subtle",
  "thiserror 2.0.21",
 ]

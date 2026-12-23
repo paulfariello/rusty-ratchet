@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Standalone Signal protocol crate for v3 sessions (OMEMO 0.3) and for current Signal clients.
+rusty-ratchet (formerly signal-crypto, ADR 0016): standalone Signal protocol crate in pure Rust.
 
 Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Decisions go in
 `docs/adr/`. `docs/omemo-crypto.md` explains the existing implementation and how it was verified.
@@ -41,7 +41,8 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
   - Every commit must still build: `git rebase --exec 'cargo fmt --check && cargo clippy --all-targets --all-features -q -- -D warnings' main`
     (cheap, incremental). Run the tests on an intermediate commit only if later commits rely on behaviour it changes.
   - Once before reporting, on the tip: `pre-commit run --from-ref "$(git merge-base main HEAD)" --to-ref HEAD`
-    (rustfmt, check and clippy -D warnings, `cargo test` with default features and with `--all-features`). Don't run `pre-commit run --all-files` per commit.
+    (rustfmt, check and clippy -D warnings, `cargo test` with default features and with `--all-features`).
+    Don't run `pre-commit run --all-files` per commit.
 - Conventional Commits; allowed types: feat, fix, build, chore, config, doc, test, refactor. First
   line says what, body says why (concise).
 - Commit with `git commit --no-gpg-sign`, ending with the trailer

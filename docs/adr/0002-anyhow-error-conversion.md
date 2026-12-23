@@ -20,10 +20,10 @@ compatible version, just to report a store failure.
   `String` or a `&str`), and `From<BoxError>` lets `?` convert a boxed error.
 - `Error::store` hands back a crate `Error` found in the box as itself, so `CryptoStore`'s
   defaults still recognise an undecodable record (`InvalidState`) raised under a store.
-- The store traits keep returning `signal_crypto::Result`: a generic or associated error type
+- The store traits keep returning `rusty_ratchet::Result`: a generic or associated error type
   would spread through every public function for no gain, since the crate only logs and forwards
   store failures.
-- `anyhow` is no longer a dependency. Callers using anyhow downcast to `signal_crypto::Error`
+- `anyhow` is no longer a dependency. Callers using anyhow downcast to `rusty_ratchet::Error`
   first (anyhow's conversion into a box hides the original type), then pass the rest to
   `Error::store`.
 
@@ -32,4 +32,4 @@ compatible version, just to report a store failure.
 - Breaking change for every `CryptoStore` and `SenderKeyStore` implementation.
 - `Display` of a store failure shows only the outermost error (`store failure: <error>`); the
   rest of the chain is reachable through `source()`, no longer flattened into the message.
-- Callers can match on `signal_crypto::Error` instead of classifying messages by prefix.
+- Callers can match on `rusty_ratchet::Error` instead of classifying messages by prefix.
