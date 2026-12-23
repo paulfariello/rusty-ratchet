@@ -1,6 +1,6 @@
 # 0013. The crates.io package leaves the libsignal oracle tests out
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-16
 
 ## Context

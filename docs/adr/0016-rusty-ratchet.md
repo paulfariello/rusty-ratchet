@@ -1,6 +1,6 @@
 # 0016. The crate is renamed rusty-ratchet and warns it is unreviewed
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-23
 
 ## Context
@@ -17,6 +17,9 @@ depending on libsignal, which lives in Signal's repository, is impractical to pu
 - The warning sits at the top of `README.md`, in the crate-level docs (docs.rs) and, shortened,
   in the `description`.
 - ADRs keep the old name where they describe the past.
+- `repository` in `Cargo.toml` is `https://github.com/paulfariello/rusty-ratchet`, the public URL
+  the owner picked (`git@git.paulfariello.fr:rusty-ratchet.git` is SSH-only); the first publish
+  needs it.
 
 ## Consequences
 

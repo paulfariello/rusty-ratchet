@@ -7,6 +7,7 @@ description = "Signal protocol cryptography in pure Rust, without libsignal: X3D
 authors = ["Paul Fariello <paul@fariello.eu>"]
 edition = "2021"
 license = "MPL-2.0"
+repository = "https://github.com/paulfariello/rusty-ratchet"
 readme = "README.md"
 keywords = ["signal", "double-ratchet", "pqxdh", "omemo", "e2ee"]
 categories = ["cryptography"]
