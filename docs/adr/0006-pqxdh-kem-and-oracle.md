@@ -37,11 +37,12 @@ PQXDH) cannot share a dependency graph with the v0.109.3 oracle of ADR 0003 (bot
 
 - PQXDH interop with Signal's own key agreement and message format is verified in both directions,
   but **production Signal clients will refuse our sessions until SPQR is implemented**: they create
-  sessions with SPQR as a minimum. SPQR is a separate follow-up and no caller can talk to current clients without it.
+  sessions with SPQR as a minimum. SPQR is a separate follow-up and no caller can talk to current
+  clients without it.
 - Signal v4 messages may carry `pq_ratchet` (field 5) and `addresses` (field 6). Both are ignored
   but covered by the MAC; neither is sent. Binding and checking addresses needs the local address
   in the encrypt and decrypt calls and is left for the SPQR work.
-- libcrux is a new runtime dependency (with `hax-lib` and friends), which v3-only callers also compile even
-  though they never use PQXDH.
+- libcrux is a new runtime dependency (with `hax-lib` and friends), which v3-only callers also
+  compile even though they never use PQXDH.
 - Rejected: RustCrypto `ml-kem` (FIPS 203 only, incompatible with Signal today); `pqc_kyber` and
   similar unmaintained crates; a libsignal v0.91 oracle (dependency conflict with ADR 0003).

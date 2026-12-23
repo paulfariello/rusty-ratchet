@@ -6,17 +6,18 @@
 ## Context
 
 Signal clients need group messaging (sender keys: `SenderKeyDistributionMessage`,
-`SenderKeyMessage`, records, group encrypt and decrypt). They belong in this
-crate behind the `sender-keys` feature, which v3-only callers do not enable. The store model requires a
-synchronous store called inside a caller-owned transaction. Two oracles are available: libsignal
-v0.20 and v0.109.3 (ADR 0003). Their sender key code is the same: wire schemas, version checks,
-KDF labels, limits and record rules did not change.
+`SenderKeyMessage`, records, group encrypt and decrypt). They belong in this crate behind the
+`sender-keys` feature, which v3-only callers do not enable. The store model requires a synchronous
+store called inside a caller-owned transaction. Two oracles are available: libsignal v0.20 and
+v0.109.3 (ADR 0003). Their sender key code is the same: wire schemas, version checks, KDF labels,
+limits and record rules did not change.
 
 ## Decision
 
 - A separate `SenderKeyStore` trait (`store_sender_key`, `load_sender_key`, and a provided
-  `load_sender_key_or_default`), compiled only with the feature. `CryptoStore` is unchanged, so existing stores implement nothing new. Same contract as `CryptoStore`: synchronous, runs inside the
-  caller's transaction, never commits.
+  `load_sender_key_or_default`), compiled only with the feature. `CryptoStore` is unchanged, so
+  existing stores implement nothing new. Same contract as `CryptoStore`: synchronous, runs inside
+  the caller's transaction, never commits.
 - `DistributionId` is a newtype over the 16 UUID bytes instead of a `uuid` dependency.
 - Wire and storage formats and behaviour follow libsignal: version byte `0x33`, 64 byte XEdDSA
   signature over the version byte and protobuf, 31-bit random chain ids, `WhisperGroup` HKDF,

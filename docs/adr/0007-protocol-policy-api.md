@@ -32,7 +32,7 @@ any new required field or method breaks it.
 ## Consequences
 
 - v3-only callers compile and pass unchanged; their behaviour is the `V3Only` policy.
-- The policy is not persisted: the caller passes the same one every time. A PQXDH caller that somehow
-  holds a v3 session can neither send nor receive on it.
+- The policy is not persisted: the caller passes the same one every time. A PQXDH caller that
+  somehow holds a v3 session can neither send nor receive on it.
 - Not done yet: libsignal's 30-day expiry of unacknowledged sessions (needs a timestamp in the
   pending pre key and a clock in `message_encrypt_with_policy`).

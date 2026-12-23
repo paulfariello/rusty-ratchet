@@ -63,8 +63,9 @@ failure (worth retrying), and must authenticate the whole file before parsing an
 
 ## Consequences
 
-- `Cargo.lock`: `digest` gains `zeroize` (through `hmac/zeroize` and `sha2/zeroize`; `aes`
-  already listed it); `flate2` and `protobuf` were already in the dev tree. Builds without the feature see no change.
+- `Cargo.lock`: `digest` gains `zeroize` (through `hmac/zeroize` and `sha2/zeroize`; `aes` already
+  listed it); `flate2` and `protobuf` were already in the dev tree. Builds without the feature see
+  no change.
 - The 64 MiB streaming test takes about 20 s in a debug build.
 - Remote backups (the forward-secrecy header) would extend `authenticate` where it now answers
   `UnsupportedFormat`.

@@ -5,12 +5,11 @@
 
 ## Context
 
-The crate is about to be published on crates.io. `signal-crypto` reads as an
-official Signal crate, and libsignal already has an internal crate of that name. The owner asked
-for the name `rusty-ratchet` and for a clear warning: the crate uses well-known primitives and is
-checked against libsignal, but no cryptographer has reviewed it as a whole. It exists only
-because a crate depending on libsignal, which lives in Signal's repository, is impractical to
-publish.
+The crate is about to be published on crates.io. `signal-crypto` reads as an official Signal
+crate, and libsignal already has an internal crate of that name. The owner asked for the name
+`rusty-ratchet` and for a clear warning: the crate uses well-known primitives and is checked
+against libsignal, but no cryptographer has reviewed it as a whole. It exists only because a crate
+depending on libsignal, which lives in Signal's repository, is impractical to publish.
 
 ## Decision
 

@@ -1,9 +1,14 @@
 # AGENTS.md
 
-rusty-ratchet (formerly signal-crypto, ADR 0016): standalone Signal protocol crate in pure Rust.
+rusty-ratchet (formerly signal-crypto, ADR 0016): standalone Signal protocol crate in pure Rust,
+checked against libsignal used only as a test oracle. One API serves v3-only callers (OMEMO 0.3,
+the plain `message_encrypt`/`message_decrypt`) and callers that talk to current Signal clients
+(PQXDH, Signal v4 and SPQR, sealed sender, sender keys, zkgroup, message backups), chosen per call
+by a `ProtocolPolicy` (ADR 0007).
 
-Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Decisions go in
-`docs/adr/`. `docs/omemo-crypto.md` explains the existing implementation and how it was verified.
+Read `README.md` and `docs/adr/` (especially 0001, 0002 and 0013) before working. Decisions go in
+`docs/adr/`. `docs/omemo-crypto.md` explains the existing implementation and how it was verified;
+`docs/zkgroup.md` describes the zkgroup layers.
 
 ## Layout
 - `src/lib.rs` — public API (re-exports only).
@@ -25,8 +30,10 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
   libsignal (`libsignal_protocol_recent`, ADR 0003) for newer primitives such as safety numbers,
   sealed sender, PQXDH, SPQR and retry requests (`pq.rs`, `pq_hostile.rs`, `kem.rs`, `retry.rs`;
   ADR 0006, 0011, 0012), and backup keys and archives against `libsignal-account-keys`
-  and `libsignal-message-backup` (`message_backup.rs`, ADR 0014, 0015).
+  and `libsignal-message-backup` (`message_backup.rs`, `message_backup_fixtures.rs`; ADR 0014, 0015).
   Feature-gated code is tested with `cargo test --all-features`.
+- `src/fixtures/message_backup/` — archive fixtures checked against libsignal: change their bytes
+  only on purpose, by regenerating them (`RR_REGENERATE_FIXTURES=1`).
 
 ## Rules
 - TDD: write the failing test first. Every new primitive must pass a libsignal oracle test before merge.
@@ -34,6 +41,8 @@ Read `README.md` and `docs/adr/` (especially 0001 and 0002) before working. Deci
   (AGPL) or other GPL Signal code; write from the public specifications.
 - The crate is published on crates.io without its oracle tests (ADR 0013): a new test-only file
   using an oracle goes in `Cargo.toml`'s `exclude`; check with `cargo package --list`.
+- v3-only callers build the default feature set, construct `PreKeyBundle` with a struct literal
+  and implement `CryptoStore`: a new required field or trait method breaks them (ADR 0007).
 - Store implementations report failures with `Error::store` (ADR 0002); never add anyhow back.
 - Comments: default to none; only *why*, never *what*. No banners, no TODO without an owner.
 - Gates, lighter per commit, full once per branch:

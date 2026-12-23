@@ -53,7 +53,8 @@ every type must reproduce that layout exactly.
 ## Consequences
 
 - The dev-dependency build pulls a recent libsignal (including its own internal `signal-crypto`
-  crate, which cargo keeps apart because it comes from a different source). Normal and default-feature builds are unaffected.
+  crate, which cargo keeps apart because it comes from a different source). Normal and
+  default-feature builds are unaffected.
 - A libsignal format change (a new version byte, a new credential kind) needs a matching change
   here; bumping the oracle tag surfaces it.
 - A test double of the Signal server needs `ServerSecretParams` to issue auth credentials

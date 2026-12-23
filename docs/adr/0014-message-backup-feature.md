@@ -5,10 +5,10 @@
 
 ## Context
 
-A linked device can import the phone's message history at link time ("link and sync"). The
-phone sends an ephemeral 32-byte backup key in the provisioning message and uploads an archive
-encrypted under keys derived from it. The backup crypto
-belongs here, where it can be checked against libsignal. v3-only callers have no use for it.
+A linked device can import the phone's message history at link time ("link and sync"). The phone
+sends an ephemeral 32-byte backup key in the provisioning message and uploads an archive encrypted
+under keys derived from it. The backup crypto belongs here, where it can be checked against
+libsignal. v3-only callers have no use for it.
 
 ## Decision
 
@@ -39,10 +39,10 @@ belongs here, where it can be checked against libsignal. v3-only callers have no
 
 - Builds without the feature see no change.
 - Adding the two dev-dependencies changed `Cargo.lock`:
-  - `serde_json` 1.0.116 -> 1.0.157, which drops `ryu` 1.0.17. `serde_json` is in the normal
-    tree, but only at compile time, inside a proc-macro: `libcrux-ml-kem` -> `libcrux-intrinsics`
-    -> `core-models` -> `hax-lib` -> `hax-lib-macros` (proc-macro) -> `hax-lib-macros-types` -> `serde_json`. It is
-    a patch bump, and dependent crates resolve it in their own lockfiles anyway.
+  - `serde_json` 1.0.116 -> 1.0.157, which drops `ryu` 1.0.17. `serde_json` is in the normal tree,
+    but only at compile time, inside a proc-macro: `libcrux-ml-kem` -> `libcrux-intrinsics` ->
+    `core-models` -> `hax-lib` -> `hax-lib-macros` (proc-macro) -> `hax-lib-macros-types` ->
+    `serde_json`. It is a patch bump, and dependent crates resolve it in their own lockfiles anyway.
   - `unicode-segmentation` 1.11.0 -> 1.14.0, dev tree only.
   - In the dev tree, `data-encoding-macro-internal` now resolves `syn` 3.0.10 instead of 1.0.109.
 - Remote backups (the salted derivation, media keys, the backup id key pair) would extend this

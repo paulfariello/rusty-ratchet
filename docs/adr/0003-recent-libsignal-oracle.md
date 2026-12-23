@@ -6,9 +6,9 @@
 ## Context
 
 The existing oracle is libsignal v0.20, which the v3 session code was verified against. Most
-primitives needed to talk to current Signal clients (ACI-based safety numbers, PQXDH, SPQR, message v4, sealed
-sender v2) either do not exist in v0.20 or have changed since. Upgrading the v0.20 oracle would
-lose the cross checks that pin the OMEMO 0.3 behaviour.
+primitives needed to talk to current Signal clients (ACI-based safety numbers, PQXDH, SPQR, message
+v4, sealed sender v2) either do not exist in v0.20 or have changed since. Upgrading the v0.20 oracle
+would lose the cross checks that pin the OMEMO 0.3 behaviour.
 
 ## Decision
 

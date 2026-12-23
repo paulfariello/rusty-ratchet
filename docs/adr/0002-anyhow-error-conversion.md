@@ -8,8 +8,8 @@
 `Error` had `impl From<anyhow::Error> for Error`, so a store built on anyhow could turn its errors
 into store failures with `?` and recover crate errors it wrapped in anyhow; a caller cannot write
 that impl itself (orphan rule), so the crate depended on `anyhow`. That put `anyhow` in the public
-API of a crate meant for crates.io: every user had to depend on it, at a
-compatible version, just to report a store failure.
+API of a crate meant for crates.io: every user had to depend on it, at a compatible version, just
+to report a store failure.
 
 ## Decision
 
