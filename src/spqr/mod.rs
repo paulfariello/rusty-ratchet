@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 use braid::{decode_varint, encode_varint, Braid, Payload};
 use chain::Chain;
-pub(crate) use chain::ChainParams;
+pub(crate) use chain::{ChainParams, Reach};
 
 pub(crate) type Epoch = u64;
 
@@ -280,7 +280,7 @@ fn preamble(message: &[u8]) -> Result<Preamble<'_>, Error> {
 
 /// The first message received settles the version: a lower one (not below the
 /// minimum) downgrades the session, an unknown higher one leaves it negotiable.
-pub(crate) fn recv(state: &[u8], message: &[u8]) -> Result<Received, Error> {
+pub(crate) fn recv(state: &[u8], message: &[u8], reach: Reach) -> Result<Received, Error> {
     let message = preamble(message)?;
     let stored = decode_state(state)?;
     let ours = if stored.v1.is_some() { 1 } else { 0 };
@@ -305,7 +305,7 @@ pub(crate) fn recv(state: &[u8], message: &[u8]) -> Result<Received, Error> {
         std::cmp::Ordering::Greater => {
             // No epoch can have completed with a peer of another version, so its key comes from epoch 0.
             let mut chain = chain_from(stored.chain.as_ref(), stored.version_negotiation.as_ref())?;
-            let key = non_empty(chain.recv_key(0, message.counter)?);
+            let key = non_empty(chain.recv_key(0, message.counter, reach)?);
             let negotiation =
                 stored
                     .version_negotiation
@@ -354,7 +354,7 @@ pub(crate) fn recv(state: &[u8], message: &[u8]) -> Result<Received, Error> {
     if let Some(secret) = epoch_secret {
         chain.add_epoch(secret.epoch, &secret.secret)?;
     }
-    let key = chain.recv_key(message.epoch - 1, message.counter)?;
+    let key = chain.recv_key(message.epoch - 1, message.counter, reach)?;
     Ok(Received {
         state: proto::PqRatchetState {
             version_negotiation: None,

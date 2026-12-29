@@ -281,12 +281,122 @@ fn forged_message_tries_at_most_three_archived_sessions_of_an_oversized_record()
     record.previous_sessions = vec![archived; 40];
     alice.store.sessions.insert(key, record.encode_to_vec());
 
-    let attack = forged(foreign_public_key(), MAX_FORWARD_JUMPS);
+    let attack = forged(foreign_public_key(), 0);
     work::take();
     assert_rejected_untouched(&mut alice, &bob.address(), &attack);
 
     let (_, message_keys) = work::take();
     assert_eq!(message_keys, 4, "current session plus three archived ones");
+}
+
+fn with_three_archived_sessions(receiver: &mut Native, from: &Address) {
+    let key = key_of(from);
+    let mut record =
+        proto::RecordStructure::decode(receiver.store.sessions[&key].as_slice()).unwrap();
+    let archived = record.previous_sessions[0].clone();
+    record.previous_sessions = vec![archived; 3];
+    receiver.store.sessions.insert(key, record.encode_to_vec());
+}
+
+/// libsignal walks every archived session up to 25 000 steps before its MAC; we walk an archived
+/// session only as far as it keeps skipped keys (ADR 0020).
+#[test]
+fn forged_message_on_a_new_ratchet_key_costs_archived_sessions_no_chain_step() {
+    let (mut alice, bob, _, _) = alice_with_archived_session();
+    with_three_archived_sessions(&mut alice, &bob.address());
+
+    let attack = forged(foreign_public_key(), MAX_FORWARD_JUMPS);
+    work::take();
+    assert_rejected_untouched(&mut alice, &bob.address(), &attack);
+
+    let (chain_steps, message_keys) = work::take();
+    assert_eq!(message_keys, 1, "the current session only");
+    assert!(chain_steps <= u64::from(MAX_FORWARD_JUMPS) + 1);
+}
+
+/// Ratchet keys travel in clear, so a forger can name a chain the archived sessions know.
+#[test]
+fn forged_message_on_a_chain_archived_sessions_know_walks_them_to_the_stored_key_cap_at_most() {
+    let (mut alice, bob, delivered, _) = alice_with_archived_session();
+    with_three_archived_sessions(&mut alice, &bob.address());
+    let known = ratchet_key_of(&delivered);
+
+    work::take();
+    assert_rejected_untouched(
+        &mut alice,
+        &bob.address(),
+        &forged(known, MAX_FORWARD_JUMPS),
+    );
+    let (chain_steps, message_keys) = work::take();
+    assert_eq!(message_keys, 1, "the current session only");
+    assert!(chain_steps <= u64::from(MAX_FORWARD_JUMPS) + 1);
+
+    let at_cap = 1 + MAX_MESSAGE_KEYS as u32;
+    assert_rejected_untouched(&mut alice, &bob.address(), &forged(known, at_cap));
+    let (chain_steps, message_keys) = work::take();
+    assert_eq!(message_keys, 4);
+    assert!(chain_steps <= 4 * (u64::from(at_cap) + 1));
+}
+
+fn native_late_on_archived(known: usize, fresh: usize) -> (Native, Native, LateOnArchived) {
+    let (mut alice, mut bob) = connected::<Native, Native>();
+    let restart = restart_v3(&bob);
+    let late = late_on_archived(&mut alice, &mut bob, restart, known, fresh);
+    (alice, bob, late)
+}
+
+#[test]
+fn late_message_reaches_a_stored_key_of_an_archived_session() {
+    let (mut alice, bob, late) = native_late_on_archived(2, 0);
+    assert_eq!(
+        alice.decrypt(&bob.address(), &late.known[0]).unwrap(),
+        late_text(0)
+    );
+}
+
+/// A deliberate difference with libsignal, which accepts jumps up to 25 000 on archived sessions:
+/// the message is lost, as the thousands before it already were.
+#[test]
+fn late_message_past_the_stored_key_cap_of_an_archived_chain_is_refused() {
+    let (mut alice, bob, late) = native_late_on_archived(MAX_MESSAGE_KEYS + 4, 0);
+    let beyond = MAX_MESSAGE_KEYS + 3;
+
+    work::take();
+    assert_rejected_untouched(&mut alice, &bob.address(), &late.known[beyond]);
+    let (_, message_keys) = work::take();
+    assert_eq!(message_keys, 1, "no key derived on the archived session");
+
+    assert_eq!(
+        alice.decrypt(&bob.address(), &late.known[0]).unwrap(),
+        late_text(0)
+    );
+    assert_eq!(
+        alice.decrypt(&bob.address(), &late.known[beyond]).unwrap(),
+        late_text(beyond),
+        "the promoted session is current, with its full reach"
+    );
+}
+
+#[test]
+fn late_message_past_the_stored_key_cap_of_a_new_chain_on_an_archived_session_is_refused() {
+    let (mut alice, bob, late) = native_late_on_archived(0, MAX_MESSAGE_KEYS + 2);
+    let beyond = MAX_MESSAGE_KEYS + 1;
+
+    work::take();
+    assert_rejected_untouched(&mut alice, &bob.address(), &late.fresh[beyond]);
+    let (chain_steps, message_keys) = work::take();
+    assert_eq!(message_keys, 1, "no key derived on the archived session");
+    assert!(
+        chain_steps <= beyond as u64 + 1,
+        "the current session's walk only"
+    );
+
+    for i in [MAX_MESSAGE_KEYS, beyond, 0] {
+        assert_eq!(
+            alice.decrypt(&bob.address(), &late.fresh[i]).unwrap(),
+            late_text(i)
+        );
+    }
 }
 
 #[test]

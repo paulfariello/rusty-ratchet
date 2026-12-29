@@ -156,12 +156,13 @@ tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src
 - 12 migration scenarios: a conversation started with one implementation is
   snapshotted (identity, prekeys, session records) and continued by the other,
   for both roles and before the first message.
-- 12 hostile-input tests in `src/interop/hostile.rs`: forged ratchet key
+- Hostile-input tests in `src/interop/hostile.rs`: forged ratchet key
   and forged counter leave state untouched; a rejected 25000 forward jump
   derives one set of message keys and an accepted 4000 jump derives only the
   2000 retained ones (counted by a test-only work counter, not timing); a
   PreKeyMessage with a bad MAC leaves no identity, session or pre key trace;
-  replay against an archived session; undecodable current and archived
+  replay against an archived session; the chain steps a forged message costs
+  archived sessions; undecodable current and archived
   session records; untrusted identity in a PreKeyMessage, a bundle and on
   encrypt.
 - Session, prekey, signed prekey and identity records written by libsignal
@@ -189,8 +190,13 @@ tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src
   derived, and only the 2000 that are kept get derived; libsignal derives and
   stores every skipped key first. Stored order (newest first) and eviction
   (oldest dropped) are unchanged. Like libsignal, every archived session (up
-  to 3, as in current libsignal) is still tried for each message, so a forged
-  message can cost up to 4 x 25000 HMACs and two X25519 agreements per session.
+  to 3, as in current libsignal) is still tried for each message, but an
+  archived session walks no further than the 2000 skipped keys it keeps
+  (ADR 0020; libsignal walks it as far as the current one). A forged message
+  costs up to 25000 HMACs on the current session and 2000 on each archived one,
+  two X25519 agreements per session on a new ratchet key, and on v4 sessions
+  SPQR chain steps too, an HKDF extract and expand each: up to 25000 on the
+  current session and 2001 on each archived one.
 - A record holding more than 3 archived sessions (written by libsignal v0.20
   or an earlier version of this crate) keeps its 3 newest ones when it is
   loaded; current libsignal keeps them all until it next archives a session.

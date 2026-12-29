@@ -28,6 +28,14 @@ const MAX_STORED_EPOCHS: usize = 16;
 /// libsignal keeps the epoch before the one it sends on, for late messages.
 const EPOCHS_KEPT_BEFORE_SEND_EPOCH: usize = 1;
 
+/// How far ahead of a receiving chain an unauthenticated message may move it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    MaxJump,
+    /// Only as far as the chain keeps keys for the messages skipped.
+    StoredKeys,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ChainParams {
     pub max_jump: u32,
@@ -87,6 +95,8 @@ impl HalfChain {
     }
 
     fn step(next: &mut [u8], counter: &mut u32) -> (u32, Key) {
+        #[cfg(test)]
+        crate::ratchet::work::count(&crate::ratchet::work::SPQR_STEPS);
         *counter += 1;
         let mut okm = Zeroizing::new([0u8; 2 * KEY_LEN]);
         hkdf(
@@ -313,7 +323,7 @@ impl Chain {
 
     /// Counter 0 of epoch 0 is what a peer on a newer SPQR version sends before
     /// any epoch completed: it yields no key, but only while few keys were used.
-    pub fn recv_key(&mut self, epoch: Epoch, counter: u32) -> Result<Key, Error> {
+    pub fn recv_key(&mut self, epoch: Epoch, counter: u32, reach: Reach) -> Result<Key, Error> {
         let position = self.position(epoch)?;
         if epoch == 0 && counter == 0 {
             let used = self
@@ -326,7 +336,18 @@ impl Chain {
                 Ok(Zeroizing::new(Vec::new()))
             };
         }
-        self.epochs[position].recv.key(counter, self.params)
+        let params = match reach {
+            Reach::MaxJump => self.params,
+            Reach::StoredKeys => ChainParams {
+                max_jump: self
+                    .params
+                    .max_ooo_keys
+                    .saturating_add(1)
+                    .min(self.params.max_jump),
+                ..self.params
+            },
+        };
+        self.epochs[position].recv.key(counter, params)
     }
 
     pub fn to_proto(&self) -> proto::Chain {
@@ -412,17 +433,23 @@ mod tests {
         let (mut a, mut b) = pair();
         let (counter, key) = a.send_key(0).unwrap();
         assert_eq!(counter, 1);
-        assert_eq!(b.recv_key(0, 1).unwrap(), key);
+        assert_eq!(b.recv_key(0, 1, Reach::MaxJump).unwrap(), key);
         a.add_epoch(1, &[2]).unwrap();
         b.add_epoch(1, &[2]).unwrap();
         let sent: Vec<_> = (0..10).map(|_| a.send_key(1).unwrap()).collect();
         assert_eq!(sent[9].0, 10);
-        assert_eq!(b.recv_key(1, 10).unwrap(), sent[9].1);
-        assert_eq!(b.recv_key(1, 3).unwrap(), sent[2].1);
-        assert!(matches!(b.recv_key(1, 3), Err(Error::KeyAlreadyUsed)));
-        assert!(matches!(b.recv_key(1, 10), Err(Error::KeyAlreadyUsed)));
+        assert_eq!(b.recv_key(1, 10, Reach::MaxJump).unwrap(), sent[9].1);
+        assert_eq!(b.recv_key(1, 3, Reach::MaxJump).unwrap(), sent[2].1);
+        assert!(matches!(
+            b.recv_key(1, 3, Reach::MaxJump),
+            Err(Error::KeyAlreadyUsed)
+        ));
+        assert!(matches!(
+            b.recv_key(1, 10, Reach::MaxJump),
+            Err(Error::KeyAlreadyUsed)
+        ));
         let (counter, key) = b.send_key(1).unwrap();
-        assert_eq!(a.recv_key(1, counter).unwrap(), key);
+        assert_eq!(a.recv_key(1, counter, Reach::MaxJump).unwrap(), key);
     }
 
     #[test]
@@ -440,10 +467,31 @@ mod tests {
             max_ooo_keys: 4,
         };
         let mut b = Chain::new(b"k", Direction::B2A, params);
-        assert!(matches!(b.recv_key(0, 11), Err(Error::KeyJump)));
-        b.recv_key(0, 10).unwrap();
-        assert!(matches!(b.recv_key(0, 5), Err(Error::KeyTrimmed)));
-        b.recv_key(0, 6).unwrap();
+        assert!(matches!(
+            b.recv_key(0, 11, Reach::MaxJump),
+            Err(Error::KeyJump)
+        ));
+        b.recv_key(0, 10, Reach::MaxJump).unwrap();
+        assert!(matches!(
+            b.recv_key(0, 5, Reach::MaxJump),
+            Err(Error::KeyTrimmed)
+        ));
+        b.recv_key(0, 6, Reach::MaxJump).unwrap();
+    }
+
+    #[test]
+    fn stored_keys_reach_skips_no_more_keys_than_the_chain_keeps() {
+        let params = ChainParams {
+            max_jump: 10,
+            max_ooo_keys: 4,
+        };
+        let mut b = Chain::new(b"k", Direction::B2A, params);
+        let reach = Reach::StoredKeys;
+        assert!(matches!(b.recv_key(0, 6, reach), Err(Error::KeyJump)));
+        b.recv_key(0, 5, reach).unwrap();
+        b.recv_key(0, 1, reach).unwrap();
+        assert!(matches!(b.recv_key(0, 11, reach), Err(Error::KeyJump)));
+        b.recv_key(0, 11, Reach::MaxJump).unwrap();
     }
 
     #[test]
@@ -458,8 +506,8 @@ mod tests {
         assert_eq!(stored.links.len(), 2);
         assert!(stored.links[0].send.as_ref().unwrap().next.is_empty());
         let mut restored = Chain::from_proto(&stored).unwrap();
-        assert!(restored.recv_key(1, 1).is_err());
-        restored.recv_key(2, 1).unwrap();
+        assert!(restored.recv_key(1, 1, Reach::MaxJump).is_err());
+        restored.recv_key(2, 1, Reach::MaxJump).unwrap();
     }
 
     #[test]

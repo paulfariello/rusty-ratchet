@@ -72,6 +72,7 @@ pub(super) mod work {
     thread_local! {
         pub static CHAIN_STEPS: Cell<u64> = const { Cell::new(0) };
         pub static MESSAGE_KEYS: Cell<u64> = const { Cell::new(0) };
+        pub static SPQR_STEPS: Cell<u64> = const { Cell::new(0) };
     }
 
     pub fn count(counter: &'static LocalKey<Cell<u64>>) {
@@ -81,6 +82,11 @@ pub(super) mod work {
     /// Returns (chain steps, message key derivations) since the previous call.
     pub fn take() -> (u64, u64) {
         (CHAIN_STEPS.with(Cell::take), MESSAGE_KEYS.with(Cell::take))
+    }
+
+    /// SPQR chain steps since the previous call.
+    pub fn take_spqr_steps() -> u64 {
+        SPQR_STEPS.with(Cell::take)
     }
 }
 

@@ -99,3 +99,9 @@ so neither can be a runtime dependency.
   message against a record holding 40 is tried against 4 sessions only, and which 3 are kept.
 - v3-only callers talking to libsignal v0.20 get the same cap: a peer restarting its session more
   than three times while messages are in flight loses the late ones on the oldest sessions.
+- A replayed v3 PreKey message without a one-time pre key is recognised by its base key only while
+  its session is still in the record: replayed more than 3 sessions later, it is taken as a new
+  session. libsignal v0.109.3 has the same exposure; on v4 the Kyber path refuses it: a one-time
+  Kyber pre key is gone, and the store refuses a last resort one for a base key it already served
+  (`mark_kyber_pre_key_used`).
+- Each archived session tried also walks its chains less far than the current one (ADR 0020).

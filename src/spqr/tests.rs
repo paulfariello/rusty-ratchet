@@ -120,7 +120,7 @@ fn send_both(state: &[u8], seed: u64) -> std::result::Result<Sent, Error> {
 }
 
 fn recv_both(state: &[u8], message: &[u8]) -> std::result::Result<Received, Error> {
-    let ours = recv(state, message);
+    let ours = recv(state, message, Reach::MaxJump);
     let theirs = spqr::recv(&state.to_vec(), &message.to_vec());
     match (ours, theirs) {
         (Ok(ours), Ok(theirs)) => {
@@ -385,7 +385,7 @@ fn send_corrupt(state: &[u8], seed: u64) {
 }
 
 fn recv_corrupt(state: &[u8], message: &[u8]) {
-    let Ok(ours) = recv(state, message) else {
+    let Ok(ours) = recv(state, message, Reach::MaxJump) else {
         return;
     };
     let theirs = spqr::recv(&state.to_vec(), &message.to_vec()).expect("oracle accepts too");
@@ -459,7 +459,7 @@ fn decoders_expecting_the_wrong_length_are_refused() {
             let mut corrupt = stored.clone();
             receiving_decoder(&mut corrupt).unwrap().pts_needed = pts_needed;
             assert_eq!(
-                recv(&corrupt.encode_to_vec(), &message).err(),
+                recv(&corrupt.encode_to_vec(), &message, Reach::MaxJump).err(),
                 Some(Error::StateDecode)
             );
         }

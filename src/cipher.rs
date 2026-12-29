@@ -17,7 +17,7 @@ use super::message::{
 use super::policy::ProtocolPolicy;
 use super::ratchet::{ChainKey, MessageKeys, RootKey};
 use super::session::{process_prekey, ConsumedPreKeys};
-use super::spqr;
+use super::spqr::{self, Reach};
 use super::state::{PendingKeys, SessionRecord, SessionState, MAX_FORWARD_JUMPS, MAX_MESSAGE_KEYS};
 use super::store::CryptoStore;
 
@@ -311,7 +311,11 @@ fn attempt<R: CryptoRng + Rng>(
     csprng: &mut R,
 ) -> Result<Option<Vec<u8>>> {
     let remote_address = addresses.remote;
-    match authenticate(state, message, addresses, csprng) {
+    let reach = match archived_index {
+        None => Reach::MaxJump,
+        Some(_) => Reach::StoredKeys,
+    };
+    match authenticate(state, message, addresses, reach, csprng) {
         Ok(verified) => apply(state, message, verified).map(Some),
         Err(err @ Error::DuplicateMessage { .. }) => Err(err),
         Err(err) => {
@@ -370,10 +374,13 @@ struct Verified {
 
 /// Read only: the expensive part an unauthenticated sender can trigger is one
 /// HMAC per skipped counter; skipped message keys are derived only after the MAC verified.
+/// Every archived session is tried too, so on those it walks no further than the skipped
+/// keys they keep: a genuine late message there rarely follows thousands of lost ones.
 fn authenticate<R: CryptoRng + Rng>(
     state: &SessionState,
     message: &RatchetMessage,
     addresses: &Addresses,
+    reach: Reach,
     csprng: &mut R,
 ) -> Result<Verified> {
     if !state.has_sender_chain() {
@@ -387,15 +394,25 @@ fn authenticate<R: CryptoRng + Rng>(
     }
 
     let their_ratchet_key = message.sender_ratchet_key();
+    let counter = message.counter();
+    let max_jump = match reach {
+        Reach::MaxJump => MAX_FORWARD_JUMPS,
+        Reach::StoredKeys => MAX_MESSAGE_KEYS as u32,
+    };
     let (chain_key, ratchet_step) = match state.get_receiver_chain_key(their_ratchet_key)? {
         Some(chain_key) => (chain_key, None),
+        None if counter > max_jump => {
+            return Err(Error::TooFarAhead {
+                chain_index: 0,
+                counter,
+            })
+        }
         None => {
             let step = ratchet_step(state, their_ratchet_key, csprng)?;
             (step.receiver_chain.clone(), Some(step))
         }
     };
 
-    let counter = message.counter();
     let (pending, receiver_update) = if chain_key.index > counter {
         let keys = state.peek_message_keys(their_ratchet_key, counter)?.ok_or(
             Error::DuplicateMessage {
@@ -405,7 +422,7 @@ fn authenticate<R: CryptoRng + Rng>(
         )?;
         (keys, ReceiverUpdate::ConsumeStoredKey)
     } else {
-        let (target, first_retained) = advance_to(chain_key, counter)?;
+        let (target, first_retained) = advance_to(chain_key, counter, max_jump)?;
         let next = target.next_chain_key()?;
         let keys = if state.uses_spqr_derivation() {
             PendingKeys::Seed(target.message_key_seed())
@@ -424,7 +441,7 @@ fn authenticate<R: CryptoRng + Rng>(
     // As in libsignal, SPQR runs before the MAC check since the message key depends on it.
     let spqr_received = state
         .uses_spqr_derivation()
-        .then(|| spqr::recv(state.pq_ratchet_state(), message.pq_ratchet()))
+        .then(|| spqr::recv(state.pq_ratchet_state(), message.pq_ratchet(), reach))
         .transpose()?;
     let message_keys = pending.complete(
         spqr_received
@@ -474,9 +491,13 @@ fn ratchet_step<R: CryptoRng + Rng>(
 
 /// Returns the chain key at `counter` and, when keys get skipped, the chain key
 /// of the oldest skipped counter that survives the per chain cap.
-fn advance_to(chain_key: ChainKey, counter: u32) -> Result<(ChainKey, Option<ChainKey>)> {
+fn advance_to(
+    chain_key: ChainKey,
+    counter: u32,
+    max_jump: u32,
+) -> Result<(ChainKey, Option<ChainKey>)> {
     let chain_index = chain_key.index;
-    if counter - chain_index > MAX_FORWARD_JUMPS {
+    if counter - chain_index > max_jump {
         return Err(Error::TooFarAhead {
             chain_index,
             counter,

@@ -930,6 +930,42 @@ fn archived_sessions_are_capped_at_three<A: PqParty, B: PqParty>() {
     assert_eq!(archived_session_count(&bob, &alice.address()), 3);
 }
 
+pub(super) fn restart_v4<A: PqParty, B: PqParty>(bob: &B) -> impl FnOnce(&mut A) {
+    let (address, bundle) = (bob.address(), bob.bundle(None, LAST_RESORT_KYBER));
+    move |alice| {
+        alice
+            .start_session(&address, &bundle)
+            .expect("alice restarts the session");
+    }
+}
+
+/// The first late message on the known chain jumps as far as the archived session keeps keys,
+/// on both ratchets: the SPQR counter skips as many keys as the chain does.
+fn pq_late_message_on_a_known_chain_of_an_archived_session<A: PqParty, B: PqParty>() {
+    let (mut alice, mut bob) = pq_connected::<A, B>(Some(1), 1);
+    let at_cap = MAX_MESSAGE_KEYS + 2;
+    let restart = restart_v4(&bob);
+    let late = late_on_archived(&mut alice, &mut bob, restart, at_cap + 1, 0);
+    for i in [at_cap, 2, at_cap - 1] {
+        assert_eq!(
+            alice.decrypt(&bob.address(), &late.known[i]).unwrap(),
+            late_text(i)
+        );
+    }
+}
+
+fn pq_late_message_on_a_new_chain_of_an_archived_session<A: PqParty, B: PqParty>() {
+    let (mut alice, mut bob) = pq_connected::<A, B>(Some(1), 1);
+    let restart = restart_v4(&bob);
+    let late = late_on_archived(&mut alice, &mut bob, restart, 0, MAX_MESSAGE_KEYS + 1);
+    for i in [MAX_MESSAGE_KEYS, 0, MAX_MESSAGE_KEYS - 1] {
+        assert_eq!(
+            alice.decrypt(&bob.address(), &late.fresh[i]).unwrap(),
+            late_text(i)
+        );
+    }
+}
+
 /// Current libsignal requires SPQR on every session, and so do we: a peer that
 /// cannot speak it can neither open a session nor accept one.
 fn a_peer_without_spqr_is_refused<P: PqParty>() {
@@ -1020,6 +1056,8 @@ pq_combos!(pq_replay_and_tamper_are_rejected);
 pq_combos!(forged_kyber_signature_is_rejected);
 pq_combos!(spqr_epochs_advance_through_loss_and_reordering);
 pq_combos!(archived_sessions_are_capped_at_three);
+pq_combos!(pq_late_message_on_a_known_chain_of_an_archived_session);
+pq_combos!(pq_late_message_on_a_new_chain_of_an_archived_session);
 
 mod keys {
     use super::*;
