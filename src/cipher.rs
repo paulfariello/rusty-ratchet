@@ -287,7 +287,7 @@ fn decrypt_with_record<R: CryptoRng + Rng>(
     match promoted {
         Some((index, state, plaintext)) => {
             log::info!("Archived session promoted address={remote_address} index={index}");
-            record.promote_old_session(index, state);
+            record.promote_old_session(index, state)?;
             Ok(plaintext)
         }
         None => Err(Error::NoMatchingSession(remote_address.to_string())),

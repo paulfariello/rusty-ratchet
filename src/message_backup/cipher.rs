@@ -133,6 +133,14 @@ pub struct Authenticated<R> {
     ciphertext_len: u64,
 }
 
+impl<R> Authenticated<R> {
+    /// The length of the archive's ciphertext, IV and MAC excluded: the plaintext is shorter by
+    /// 1 to 16 bytes of padding. An importer can bound what it inflates from it.
+    pub fn ciphertext_len(&self) -> u64 {
+        self.ciphertext_len
+    }
+}
+
 impl<R> fmt::Debug for Authenticated<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Authenticated(..)")
@@ -206,6 +214,11 @@ enum State {
 /// Bytes released before the end of the stream (`Ok(0)`) or a successful [`Decryptor::finish`]
 /// are not covered by the second pass. Any error, however late, means the whole archive must be
 /// refused: a consumer must abort the import, not keep what it read so far.
+///
+/// Dropping a `Decryptor` before the end of the stream skips the second pass silently: nothing
+/// is reported, and the bytes released so far rest on the MAC [`authenticate`] checked, not on
+/// the handle having stayed unchanged since. A consumer that stops reading early must call
+/// [`Decryptor::finish`] before using anything it read.
 pub struct Decryptor<R> {
     reader: R,
     expected_mac: [u8; MAC_LEN],
@@ -332,6 +345,11 @@ impl<R: Read> Read for Decryptor<R> {
 }
 
 /// Encrypts `plaintext` into `out` as an archive [`authenticate`] accepts, streaming.
+///
+/// `iv` must be fresh and random for every archive, drawn from a CSPRNG: the archive is
+/// AES-CBC, so two archives under the same key and IV reveal whether their plaintexts share a
+/// prefix of whole blocks, and a predictable IV lets whoever chooses part of the plaintext test
+/// guesses about the rest. The IV is a parameter so that archives can be reproduced in tests.
 pub fn seal<R: Read, W: Write>(
     key: &MessageBackupKey,
     iv: &[u8; IV_LEN],
@@ -463,6 +481,19 @@ mod tests {
             assert_eq!(file[..IV_LEN], IV);
             let (covered, tag) = file.split_at(file.len() - MAC_LEN);
             assert_eq!(tag, mac(&key(), covered));
+        }
+    }
+
+    #[test]
+    fn authenticated_reports_the_ciphertext_length() {
+        for len in [0, 5, 16, 100, CHUNK + 1] {
+            let file = sealed(&pattern(len));
+            let authenticated = authenticate(&key(), Cursor::new(file.clone())).unwrap();
+            assert_eq!(
+                authenticated.ciphertext_len(),
+                (file.len() - IV_LEN - MAC_LEN) as u64,
+                "{len}"
+            );
         }
     }
 

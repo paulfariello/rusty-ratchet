@@ -133,7 +133,7 @@ impl SessionState {
         self.session.previous_counter
     }
 
-    pub fn set_previous_counter(&mut self, counter: u32) {
+    pub(crate) fn set_previous_counter(&mut self, counter: u32) {
         self.session.previous_counter = counter;
     }
 
@@ -143,7 +143,7 @@ impl SessionState {
         })
     }
 
-    pub fn set_root_key(&mut self, root_key: &RootKey) {
+    pub(crate) fn set_root_key(&mut self, root_key: &RootKey) {
         self.session.root_key = root_key.key.to_vec();
     }
 
@@ -178,7 +178,7 @@ impl SessionState {
         chain_key_of(self.sender_chain()?)
     }
 
-    pub fn set_sender_chain_key(&mut self, chain_key: &ChainKey) -> Result<()> {
+    pub(crate) fn set_sender_chain_key(&mut self, chain_key: &ChainKey) -> Result<()> {
         self.session
             .sender_chain
             .as_mut()
@@ -187,7 +187,7 @@ impl SessionState {
         Ok(())
     }
 
-    pub fn set_sender_chain(&mut self, ratchet_key: &KeyPair, chain_key: &ChainKey) {
+    pub(crate) fn set_sender_chain(&mut self, ratchet_key: &KeyPair, chain_key: &ChainKey) {
         self.session.sender_chain = Some(proto::Chain {
             sender_ratchet_key: ratchet_key.public_key.serialize().to_vec(),
             sender_ratchet_key_private: ratchet_key.private_key.serialize(),
@@ -210,7 +210,7 @@ impl SessionState {
             .transpose()
     }
 
-    pub fn add_receiver_chain(&mut self, sender: &PublicKey, chain_key: &ChainKey) {
+    pub(crate) fn add_receiver_chain(&mut self, sender: &PublicKey, chain_key: &ChainKey) {
         self.session.receiver_chains.push(proto::Chain {
             sender_ratchet_key: sender.serialize().to_vec(),
             sender_ratchet_key_private: Vec::new(),
@@ -222,7 +222,7 @@ impl SessionState {
         }
     }
 
-    pub fn set_receiver_chain_key(
+    pub(crate) fn set_receiver_chain_key(
         &mut self,
         sender: &PublicKey,
         chain_key: &ChainKey,
@@ -259,7 +259,7 @@ impl SessionState {
             .transpose()
     }
 
-    pub fn discard_message_keys(&mut self, sender: &PublicKey, counter: u32) {
+    pub(crate) fn discard_message_keys(&mut self, sender: &PublicKey, counter: u32) {
         if let Some((chain, position)) = self.stored_message_key_position(sender, counter) {
             self.session.receiver_chains[chain]
                 .message_keys
@@ -269,7 +269,7 @@ impl SessionState {
 
     /// Stores the keys of counters `from.index..until`, newest first like libsignal,
     /// keeping at most MAX_MESSAGE_KEYS per chain by dropping the oldest.
-    pub fn store_skipped_message_keys(
+    pub(crate) fn store_skipped_message_keys(
         &mut self,
         sender: &PublicKey,
         from: ChainKey,
@@ -319,11 +319,11 @@ impl SessionState {
         &self.session.pq_ratchet_state
     }
 
-    pub fn set_pq_ratchet_state(&mut self, state: Vec<u8>) {
+    pub(crate) fn set_pq_ratchet_state(&mut self, state: Vec<u8>) {
         self.session.pq_ratchet_state = state;
     }
 
-    pub fn set_unacknowledged_pre_key_message(
+    pub(crate) fn set_unacknowledged_pre_key_message(
         &mut self,
         pre_key_id: Option<PreKeyId>,
         signed_pre_key_id: SignedPreKeyId,
@@ -360,14 +360,18 @@ impl SessionState {
             .transpose()
     }
 
-    pub fn set_unacknowledged_kyber_pre_key(&mut self, id: KyberPreKeyId, ciphertext: &[u8]) {
+    pub(crate) fn set_unacknowledged_kyber_pre_key(
+        &mut self,
+        id: KyberPreKeyId,
+        ciphertext: &[u8],
+    ) {
         self.session.pending_kyber_pre_key = Some(proto::PendingKyberPreKey {
             pre_key_id: id.into(),
             ciphertext: ciphertext.to_vec(),
         });
     }
 
-    pub fn clear_unacknowledged_pre_key_message(&mut self) {
+    pub(crate) fn clear_unacknowledged_pre_key_message(&mut self) {
         self.session.pending_pre_key = None;
         self.session.pending_kyber_pre_key = None;
     }
@@ -436,9 +440,20 @@ impl SessionRecord {
         })
     }
 
-    pub fn promote_old_session(&mut self, old_session: usize, updated: SessionState) {
+    /// Replaces the archived session at `old_session`, an index into
+    /// [`previous_session_states`](Self::previous_session_states), with `updated` and makes it
+    /// current. An index out of range is refused with [`Error::InvalidArgument`] and leaves the
+    /// record unchanged: `updated` was not saved, so the caller must not keep what it decrypted
+    /// with it.
+    pub fn promote_old_session(&mut self, old_session: usize, updated: SessionState) -> Result<()> {
+        if old_session >= self.previous_sessions.len() {
+            return Err(Error::InvalidArgument(
+                "archived session index out of range",
+            ));
+        }
         self.previous_sessions.remove(old_session);
         self.promote_state(updated);
+        Ok(())
     }
 
     pub fn promote_state(&mut self, state: SessionState) {
@@ -624,3 +639,143 @@ pub struct PreKeyBundle {
     pub signed_pre_key_signature: Vec<u8>,
     pub identity_key: IdentityKey,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(version: u32) -> SessionState {
+        SessionState {
+            session: proto::SessionStructure {
+                session_version: version,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn record_with_one_archived_session() -> SessionRecord {
+        let mut record = SessionRecord::default();
+        record.promote_state(state(3));
+        record.promote_state(state(4));
+        record
+    }
+
+    #[test]
+    fn an_out_of_range_promotion_is_refused_and_leaves_the_record_unchanged() {
+        let mut record = record_with_one_archived_session();
+        let before = record.serialize();
+
+        for index in [1, usize::MAX] {
+            let refused = record.promote_old_session(index, state(2));
+            assert!(matches!(refused, Err(Error::InvalidArgument(_))), "{index}");
+        }
+
+        assert_eq!(record.serialize(), before);
+    }
+
+    #[test]
+    fn an_in_range_promotion_archives_the_current_session() {
+        let mut record = record_with_one_archived_session();
+
+        record.promote_old_session(0, state(2)).unwrap();
+
+        assert_eq!(
+            record.session_state().map(SessionState::session_version),
+            Some(2)
+        );
+        let archived: Vec<u32> = record
+            .previous_session_states()
+            .map(|state| state.unwrap().session_version())
+            .collect();
+        assert_eq!(archived, [4]);
+    }
+}
+
+// Callers reach the current state through `SessionRecord::session_state_mut`: a setter there
+// would let them break the ratchet's invariants (ADR 0022). Stable rustdoc does not check the
+// error code of a `compile_fail` test, so the first, `no_run`, test compiles the same getters:
+// a renamed getter fails it instead of passing the others for the wrong reason.
+/// ```no_run
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// let _ = state.root_key().unwrap();
+/// let _ = state.sender_ratchet_key_pair().unwrap();
+/// let _ = state.sender_ratchet_key().unwrap();
+/// let _ = state.sender_chain_key().unwrap();
+/// let _ = rusty_ratchet::SignedPreKeyId::from(1);
+/// let _ = rusty_ratchet::KyberPreKeyId::from(1);
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// state.set_previous_counter(7);
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// let root = state.root_key().unwrap();
+/// state.set_root_key(&root);
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// let chain = state.sender_chain_key().unwrap();
+/// state.set_sender_chain_key(&chain).unwrap();
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// let pair = state.sender_ratchet_key_pair().unwrap();
+/// let chain = state.sender_chain_key().unwrap();
+/// state.set_sender_chain(&pair, &chain);
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// let key = state.sender_ratchet_key().unwrap();
+/// let chain = state.sender_chain_key().unwrap();
+/// state.add_receiver_chain(&key, &chain);
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// let key = state.sender_ratchet_key().unwrap();
+/// let chain = state.sender_chain_key().unwrap();
+/// state.set_receiver_chain_key(&key, &chain).unwrap();
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// let key = state.sender_ratchet_key().unwrap();
+/// state.discard_message_keys(&key, 0);
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// let key = state.sender_ratchet_key().unwrap();
+/// let chain = state.sender_chain_key().unwrap();
+/// state.store_skipped_message_keys(&key, chain, 3).unwrap();
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// state.set_pq_ratchet_state(Vec::new());
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// let key = state.sender_ratchet_key().unwrap();
+/// state.set_unacknowledged_pre_key_message(None, rusty_ratchet::SignedPreKeyId::from(1), &key);
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// state.set_unacknowledged_kyber_pre_key(rusty_ratchet::KyberPreKeyId::from(1), &[]);
+/// ```
+/// ```compile_fail,E0624
+/// let mut record = rusty_ratchet::SessionRecord::default();
+/// let state = record.session_state_mut().unwrap();
+/// state.clear_unacknowledged_pre_key_message();
+/// ```
+#[cfg(doctest)]
+struct SessionStateSettersAreCrateInternal;
