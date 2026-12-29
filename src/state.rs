@@ -330,7 +330,7 @@ impl SessionState {
         base_key: &PublicKey,
     ) {
         self.session.pending_pre_key = Some(proto::PendingPreKey {
-            pre_key_id: pre_key_id.map_or(0, u32::from),
+            pre_key_id: pre_key_id.map(u32::from),
             signed_pre_key_id: u32::from(signed_pre_key_id) as i32,
             base_key: base_key.serialize().to_vec(),
         });
@@ -344,10 +344,7 @@ impl SessionState {
             .as_ref()
             .map(|pending| {
                 Ok(UnacknowledgedPreKeyMessageItems {
-                    pre_key_id: match pending.pre_key_id {
-                        0 => None,
-                        id => Some(id.into()),
-                    },
+                    pre_key_id: pending.pre_key_id.map(PreKeyId::from),
                     signed_pre_key_id: (pending.signed_pre_key_id as u32).into(),
                     base_key: PublicKey::deserialize(&pending.base_key)?,
                     kyber: self

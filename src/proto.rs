@@ -77,8 +77,10 @@ pub struct MessageKey {
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct PendingPreKey {
-    #[prost(uint32, tag = "1")]
-    pub pre_key_id: u32,
+    /// Keeps presence, as current libsignal does, so id 0 is a pre key. Older schemas wrote no
+    /// field for "none" (and lost id 0), so their records read the same.
+    #[prost(uint32, optional, tag = "1")]
+    pub pre_key_id: Option<u32>,
     #[prost(int32, tag = "3")]
     pub signed_pre_key_id: i32,
     #[prost(bytes = "vec", tag = "2")]
