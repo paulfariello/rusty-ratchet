@@ -1,12 +1,15 @@
 //! Forged, replayed, downgraded and corrupted PQXDH input: each must be refused
 //! without leaving a session, a saved identity or a consumed pre key behind.
 
+use prost::encoding::{decode_varint, encode_varint};
 use prost::Message;
 
 use super::super::message::{KyberPayload, PreKeyMessage, RatchetMessage};
 use super::super::proto;
+use super::super::ratchet::work;
+use super::super::state::MAX_FORWARD_JUMPS;
 use super::hostile::re_encodings;
-use super::pq::{pq_connected, PqNative, PqOracle, PqParty};
+use super::pq::{pq_connected, restart_v4, PqNative, PqOracle, PqParty};
 use super::*;
 
 const POLICY: native::ProtocolPolicy = native::ProtocolPolicy::PqRequired;
@@ -328,4 +331,88 @@ fn corrupted_spqr_messages_leave_the_session_intact() {
         );
     }
     assert_eq!(bob.decrypt(&alice.address(), &genuine).unwrap(), b"genuine");
+}
+
+/// Copies of a genuine message with its Double Ratchet counter or its SPQR counter replaced.
+fn with_counters(msg: &Msg, counter: Option<u32>, spqr_counter: Option<u64>) -> Msg {
+    let (body, mac) = msg.bytes.split_at(msg.bytes.len() - 8);
+    let mut structure = proto::RatchetMessageStructure::decode(&body[1..]).unwrap();
+    if let Some(counter) = counter {
+        structure.counter = Some(counter);
+    }
+    if let Some(spqr_counter) = spqr_counter {
+        let pq = structure.pq_ratchet.take().unwrap();
+        let mut rest = &pq[1..];
+        let epoch = decode_varint(&mut rest).unwrap();
+        decode_varint(&mut rest).unwrap();
+        let mut rewritten = vec![pq[0]];
+        encode_varint(epoch, &mut rewritten);
+        encode_varint(spqr_counter, &mut rewritten);
+        rewritten.extend_from_slice(rest);
+        structure.pq_ratchet = Some(rewritten);
+    }
+    let mut bytes = vec![body[0]];
+    structure.encode(&mut bytes).unwrap();
+    bytes.extend_from_slice(mac);
+    Msg {
+        prekey: false,
+        bytes,
+    }
+}
+
+fn spqr_counter_of(msg: &Msg) -> u64 {
+    let structure =
+        proto::RatchetMessageStructure::decode(&msg.bytes[1..msg.bytes.len() - 8]).unwrap();
+    let pq = structure.pq_ratchet.unwrap();
+    let mut rest = &pq[1..];
+    decode_varint(&mut rest).unwrap();
+    decode_varint(&mut rest).unwrap()
+}
+
+/// libsignal walks both ratchets of every archived session up to 25 000 steps before the MAC; we
+/// walk an archived session only as far as it keeps skipped keys (ADR 0020).
+#[test]
+fn forged_message_walks_neither_ratchet_far_on_archived_sessions() {
+    let (mut alice, mut bob) = pq_connected::<PqNative, PqNative>(Some(1), 1);
+    let restart = restart_v4(&bob);
+    let late = late_on_archived(&mut alice, &mut bob, restart, 1, 0);
+    let key = native_addr(&bob.address()).to_string();
+    let mut record = proto::RecordStructure::decode(alice.store.sessions[&key].as_slice()).unwrap();
+    let archived = record.previous_sessions[0].clone();
+    record.previous_sessions = vec![archived; 3];
+    alice.store.sessions.insert(key, record.encode_to_vec());
+    let genuine = &late.known[0];
+    let far = u64::from(MAX_FORWARD_JUMPS) - 1;
+
+    for (attack, what) in [
+        (
+            with_counters(genuine, Some(MAX_FORWARD_JUMPS), None),
+            "double ratchet",
+        ),
+        (
+            with_counters(genuine, None, Some(spqr_counter_of(genuine) + far)),
+            "spqr",
+        ),
+    ] {
+        let before = alice.store.sessions.clone();
+        work::take();
+        work::take_spqr_steps();
+        assert!(alice.decrypt(&bob.address(), &attack).is_err(), "{what}");
+        assert!(alice.store.sessions == before, "{what}");
+        let (chain_steps, _) = work::take();
+        let spqr_steps = work::take_spqr_steps();
+        let current_only = u64::from(MAX_FORWARD_JUMPS) + 1;
+        assert!(
+            chain_steps <= current_only,
+            "{what}: {chain_steps} chain steps"
+        );
+        assert!(
+            spqr_steps <= current_only,
+            "{what}: {spqr_steps} spqr steps"
+        );
+    }
+    assert_eq!(
+        alice.decrypt(&bob.address(), genuine).unwrap(),
+        late_text(0)
+    );
 }

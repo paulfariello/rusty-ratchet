@@ -12,6 +12,7 @@ use rand07::thread_rng as oracle_rng;
 
 use super::error::{Error, Result};
 use super::message::{PreKeyMessage, RatchetMessage};
+use super::state::MAX_MESSAGE_KEYS;
 use super::store::CryptoStore;
 use crate as native;
 
@@ -755,6 +756,82 @@ fn late_message_survives_ratchet_step<A: Party, B: Party>() {
     assert_eq!(bob.decrypt(&alice.address(), &late).unwrap(), b"late");
 }
 
+/// Bob's messages on a session Alice archived while he kept using it: `known` continues the
+/// chain she received on (she decrypted `known[1]` before archiving, so `known[i]` carries
+/// counter `i + 1` and her chain is at 3), `fresh` is the chain he starts once he reads the
+/// message she sent before archiving (`fresh[i]` carries counter `i`).
+struct LateOnArchived {
+    known: Vec<Msg>,
+    fresh: Vec<Msg>,
+}
+
+fn late_text(i: usize) -> Vec<u8> {
+    format!("late {i}").into_bytes()
+}
+
+/// Alice must have a session with Bob that he has not read from yet.
+fn late_on_archived<A: Peer, B: Peer>(
+    alice: &mut A,
+    bob: &mut B,
+    restart: impl FnOnce(&mut A),
+    known: usize,
+    fresh: usize,
+) -> LateOnArchived {
+    let first = alice.encrypt(&bob.address(), b"first");
+    assert_eq!(bob.decrypt(&alice.address(), &first).unwrap(), b"first");
+    let reply = bob.encrypt(&alice.address(), b"reply");
+    assert_eq!(alice.decrypt(&bob.address(), &reply).unwrap(), b"reply");
+    let ping = alice.encrypt(&bob.address(), b"ping");
+    let known: Vec<Msg> = (0..known)
+        .map(|i| bob.encrypt(&alice.address(), &late_text(i)))
+        .collect();
+    if let Some(msg) = known.get(1) {
+        assert_eq!(alice.decrypt(&bob.address(), msg).unwrap(), late_text(1));
+    }
+    restart(alice);
+    assert_eq!(bob.decrypt(&alice.address(), &ping).unwrap(), b"ping");
+    let fresh = (0..fresh)
+        .map(|i| bob.encrypt(&alice.address(), &late_text(i)))
+        .collect();
+    LateOnArchived { known, fresh }
+}
+
+/// Takes Bob's bundle before Alice's first message consumes its one-time pre key.
+fn restart_v3<A: Party, B: Party>(bob: &B) -> impl FnOnce(&mut A) {
+    let (address, bundle) = (bob.address(), bob.bundle());
+    move |alice| {
+        alice
+            .start_session(&address, &bundle)
+            .expect("alice restarts the session");
+    }
+}
+
+/// The first late message on the known chain jumps as far as the archived session keeps keys.
+fn late_message_on_a_known_chain_of_an_archived_session<A: Party, B: Party>() {
+    let (mut alice, mut bob) = connected::<A, B>();
+    let at_cap = MAX_MESSAGE_KEYS + 2;
+    let restart = restart_v3(&bob);
+    let late = late_on_archived(&mut alice, &mut bob, restart, at_cap + 1, 0);
+    for i in [at_cap, 2, at_cap - 1] {
+        assert_eq!(
+            alice.decrypt(&bob.address(), &late.known[i]).unwrap(),
+            late_text(i)
+        );
+    }
+}
+
+fn late_message_on_a_new_chain_of_an_archived_session<A: Party, B: Party>() {
+    let (mut alice, mut bob) = connected::<A, B>();
+    let restart = restart_v3(&bob);
+    let late = late_on_archived(&mut alice, &mut bob, restart, 0, MAX_MESSAGE_KEYS + 1);
+    for i in [MAX_MESSAGE_KEYS, 0, MAX_MESSAGE_KEYS - 1] {
+        assert_eq!(
+            alice.decrypt(&bob.address(), &late.fresh[i]).unwrap(),
+            late_text(i)
+        );
+    }
+}
+
 fn replay_is_rejected<A: Party, B: Party>() {
     let (mut alice, mut bob) = established::<A, B>();
     let msg = alice.encrypt(&bob.address(), b"once");
@@ -851,6 +928,8 @@ combos!(late_message_survives_ratchet_step);
 combos!(replay_is_rejected);
 combos!(tampered_message_is_rejected_without_damage);
 combos!(forged_bundle_signature_is_rejected);
+combos!(late_message_on_a_known_chain_of_an_archived_session);
+combos!(late_message_on_a_new_chain_of_an_archived_session);
 
 macro_rules! migrations {
     ($scenario:ident) => {

@@ -104,3 +104,4 @@ so neither can be a runtime dependency.
   session. libsignal v0.109.3 has the same exposure; on v4 the Kyber path refuses it: a one-time
   Kyber pre key is gone, and the store refuses a last resort one for a base key it already served
   (`mark_kyber_pre_key_used`).
+- Each archived session tried also walks its chains less far than the current one (ADR 0020).
