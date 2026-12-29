@@ -1,4 +1,5 @@
 use std::convert::TryInto;
+use std::time::{Duration, SystemTime};
 
 use prost::Message;
 use rand::{CryptoRng, Rng};
@@ -79,6 +80,8 @@ pub struct UnacknowledgedPreKeyMessageItems {
     pub signed_pre_key_id: SignedPreKeyId,
     pub base_key: PublicKey,
     pub kyber: Option<(KyberPreKeyId, Box<[u8]>)>,
+    /// Since the epoch, whole seconds as the record keeps it.
+    pub created: Duration,
 }
 
 #[derive(Clone)]
@@ -323,16 +326,21 @@ impl SessionState {
         self.session.pq_ratchet_state = state;
     }
 
-    pub(crate) fn set_unacknowledged_pre_key_message(
+    pub(crate) fn set_unacknowledged_pre_key_message_at(
         &mut self,
         pre_key_id: Option<PreKeyId>,
         signed_pre_key_id: SignedPreKeyId,
         base_key: &PublicKey,
+        created: SystemTime,
     ) {
         self.session.pending_pre_key = Some(proto::PendingPreKey {
-            pre_key_id: pre_key_id.map_or(0, u32::from),
+            pre_key_id: pre_key_id.map(u32::from),
             signed_pre_key_id: u32::from(signed_pre_key_id) as i32,
             base_key: base_key.serialize().to_vec(),
+            timestamp: created
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
         });
     }
 
@@ -344,10 +352,7 @@ impl SessionState {
             .as_ref()
             .map(|pending| {
                 Ok(UnacknowledgedPreKeyMessageItems {
-                    pre_key_id: match pending.pre_key_id {
-                        0 => None,
-                        id => Some(id.into()),
-                    },
+                    pre_key_id: pending.pre_key_id.map(PreKeyId::from),
                     signed_pre_key_id: (pending.signed_pre_key_id as u32).into(),
                     base_key: PublicKey::deserialize(&pending.base_key)?,
                     kyber: self
@@ -355,6 +360,7 @@ impl SessionState {
                         .pending_kyber_pre_key
                         .as_ref()
                         .map(|kyber| (kyber.pre_key_id.into(), kyber.ciphertext.clone().into())),
+                    created: Duration::from_secs(pending.timestamp),
                 })
             })
             .transpose()
@@ -381,6 +387,7 @@ impl SessionState {
 pub struct SessionRecord {
     current_session: Option<SessionState>,
     previous_sessions: Vec<Vec<u8>>,
+    tahini: Option<proto::TahiniSessionManagementState>,
 }
 
 impl SessionRecord {
@@ -395,6 +402,7 @@ impl SessionRecord {
                 .current_session
                 .map(|session| SessionState { session }),
             previous_sessions,
+            tahini: record.tahini,
         })
     }
 
@@ -402,6 +410,7 @@ impl SessionRecord {
         proto::RecordStructure {
             current_session: self.current_session.as_ref().map(|s| s.session.clone()),
             previous_sessions: self.previous_sessions.clone(),
+            tahini: self.tahini.clone(),
         }
         .encode_to_vec()
     }
@@ -457,6 +466,9 @@ impl SessionRecord {
     }
 
     pub fn promote_state(&mut self, state: SessionState) {
+        // libsignal resets its session management state with every new active session; absent,
+        // it reads as that state's defaults, which do not count changes made before.
+        self.tahini = None;
         if let Some(current) = self.current_session.take() {
             self.previous_sessions
                 .truncate(ARCHIVED_STATES_MAX_LENGTH - 1);
@@ -765,7 +777,8 @@ mod tests {
 /// let mut record = rusty_ratchet::SessionRecord::default();
 /// let state = record.session_state_mut().unwrap();
 /// let key = state.sender_ratchet_key().unwrap();
-/// state.set_unacknowledged_pre_key_message(None, rusty_ratchet::SignedPreKeyId::from(1), &key);
+/// let id = rusty_ratchet::SignedPreKeyId::from(1);
+/// state.set_unacknowledged_pre_key_message_at(None, id, &key, std::time::SystemTime::now());
 /// ```
 /// ```compile_fail,E0624
 /// let mut record = rusty_ratchet::SessionRecord::default();

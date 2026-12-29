@@ -1,4 +1,5 @@
 use std::convert::TryFrom;
+use std::time::{Duration, SystemTime};
 
 use aes::cipher::block_padding::Pkcs7;
 use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
@@ -35,6 +36,9 @@ fn session_not_found(address: &ProtocolAddress) -> Error {
     Error::SessionNotFound(address.to_string())
 }
 
+/// libsignal's `MAX_UNACKNOWLEDGED_SESSION_AGE`.
+const MAX_UNACKNOWLEDGED_SESSION_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 /// Encrypts on a v3 session, as OMEMO 0.3 does.
 pub fn message_encrypt<S: CryptoStore>(
     plaintext: &[u8],
@@ -68,12 +72,58 @@ pub fn message_encrypt_with_rng<S: CryptoStore, R: CryptoRng + Rng>(
 /// With this device's address, a v4 pre key message binds both ends into its MAC (the
 /// `addresses` field), as libsignal does, so it cannot be redirected to or as another device.
 /// Later messages, v3 sessions and names that are not Signal service ids bind nothing.
+/// Never expires a session: see [`message_encrypt_at`].
 pub fn message_encrypt_with_local_address<S: CryptoStore, R: CryptoRng + Rng>(
     plaintext: &[u8],
     remote_address: &ProtocolAddress,
     local_address: Option<&ProtocolAddress>,
     store: &mut S,
     policy: ProtocolPolicy,
+    csprng: &mut R,
+) -> Result<CiphertextMessage> {
+    encrypt(
+        plaintext,
+        remote_address,
+        local_address,
+        store,
+        policy,
+        None,
+        csprng,
+    )
+}
+
+/// As [`message_encrypt_with_local_address`], but fails with `SessionNotFound`, as libsignal
+/// does, on a session the peer has left unanswered for more than 30 days at `now`: its pre key
+/// messages likely name pre keys the peer has since rotated out, so the caller should start a
+/// new session from a fresh bundle. A session recorded without its creation time, as 0.1.0
+/// recorded them, counts as created at the epoch.
+pub fn message_encrypt_at<S: CryptoStore, R: CryptoRng + Rng>(
+    plaintext: &[u8],
+    remote_address: &ProtocolAddress,
+    local_address: Option<&ProtocolAddress>,
+    store: &mut S,
+    policy: ProtocolPolicy,
+    now: SystemTime,
+    csprng: &mut R,
+) -> Result<CiphertextMessage> {
+    encrypt(
+        plaintext,
+        remote_address,
+        local_address,
+        store,
+        policy,
+        Some(now),
+        csprng,
+    )
+}
+
+fn encrypt<S: CryptoStore, R: CryptoRng + Rng>(
+    plaintext: &[u8],
+    remote_address: &ProtocolAddress,
+    local_address: Option<&ProtocolAddress>,
+    store: &mut S,
+    policy: ProtocolPolicy,
+    now: Option<SystemTime>,
     csprng: &mut R,
 ) -> Result<CiphertextMessage> {
     let mut record = store
@@ -84,6 +134,20 @@ pub fn message_encrypt_with_local_address<S: CryptoStore, R: CryptoRng + Rng>(
         .ok_or_else(|| session_not_found(remote_address))?;
 
     policy.check(state.session_version())?;
+    let pre_key_items = state.unacknowledged_pre_key_message_items()?;
+    if let (Some(items), Some(now)) = (&pre_key_items, now) {
+        let age = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .saturating_sub(items.created);
+        if age > MAX_UNACKNOWLEDGED_SESSION_AGE {
+            log::warn!(
+                "Unacknowledged session expired address={remote_address} created={}",
+                items.created.as_secs()
+            );
+            return Err(session_not_found(remote_address));
+        }
+    }
     let chain_key = state.sender_chain_key()?;
     let (message_keys, spqr_sent) = if state.uses_spqr_derivation() {
         let sent = spqr::send(state.pq_ratchet_state(), csprng)?;
@@ -101,7 +165,6 @@ pub fn message_encrypt_with_local_address<S: CryptoStore, R: CryptoRng + Rng>(
         .map_err(|_| Error::InvalidState("bad session version"))?;
     let local_identity = state.local_identity_key()?;
     let their_identity = state.remote_identity_key()?;
-    let pre_key_items = state.unacknowledged_pre_key_message_items()?;
     let addresses = local_address
         .filter(|_| version == KYBER_VERSION && pre_key_items.is_some())
         .and_then(|local| encode_addresses(local, remote_address));

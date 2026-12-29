@@ -27,6 +27,7 @@ mod limits;
 mod message_backup;
 #[cfg(feature = "message-backup")]
 mod message_backup_fixtures;
+mod pending_pre_key;
 mod pq;
 mod pq_hostile;
 mod retry;

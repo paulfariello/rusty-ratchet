@@ -37,8 +37,8 @@ pub mod zkgroup;
 pub use address::{DeviceId, KyberPreKeyId, PreKeyId, ProtocolAddress, SignedPreKeyId};
 pub use cipher::{
     message_decrypt, message_decrypt_with_local_address, message_decrypt_with_policy,
-    message_encrypt, message_encrypt_with_local_address, message_encrypt_with_policy,
-    message_encrypt_with_rng, Decrypted,
+    message_encrypt, message_encrypt_at, message_encrypt_with_local_address,
+    message_encrypt_with_policy, message_encrypt_with_rng, Decrypted,
 };
 pub use curve::{KeyPair, PrivateKey, PublicKey};
 pub use decryption_error::{CiphertextMessageType, DecryptionErrorMessage, PlaintextContent};
@@ -56,7 +56,10 @@ pub use message_backup::{
 };
 pub use policy::ProtocolPolicy;
 pub use service_id::{Aci, Pni, ServiceId};
-pub use session::{process_pq_prekey_bundle, process_prekey_bundle};
+pub use session::{
+    process_pq_prekey_bundle, process_pq_prekey_bundle_at, process_prekey_bundle,
+    process_prekey_bundle_at,
+};
 pub use state::{
     KyberPreKeyKind, KyberPreKeyRecord, PqPreKeyBundle, PreKeyBundle, PreKeyRecord, SessionRecord,
     SignedPreKeyRecord,

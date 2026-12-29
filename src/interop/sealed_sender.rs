@@ -131,7 +131,7 @@ fn session_with_registration_id(registration_id: u16) -> recent::SessionRecord {
             remote_registration_id: registration_id.into(),
             ..Default::default()
         }),
-        previous_sessions: vec![],
+        ..Default::default()
     };
     recent::SessionRecord::deserialize(&record.encode_to_vec()).unwrap()
 }
