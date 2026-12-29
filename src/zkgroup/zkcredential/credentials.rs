@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
 use curve25519_dalek::traits::MultiscalarMul;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::zkgroup::sho::{ShoApi, ShoExt, ShoHmacSha256, ShoSha256};
 use crate::zkgroup::wire::{wire_struct, Reader, Wire};
@@ -84,7 +84,7 @@ impl SystemParams {
 }
 
 #[allow(non_snake_case)]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Credential {
     pub t: Scalar,
     pub U: RistrettoPoint,
@@ -92,6 +92,28 @@ pub struct Credential {
 }
 
 wire_struct!(Credential { t, U, V });
+
+impl Zeroize for Credential {
+    fn zeroize(&mut self) {
+        self.t.zeroize();
+        self.U.zeroize();
+        self.V.zeroize();
+    }
+}
+
+impl Drop for Credential {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for Credential {}
+
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credential").finish_non_exhaustive()
+    }
+}
 
 #[allow(non_snake_case)]
 #[derive(Clone)]
@@ -267,8 +289,34 @@ impl<M: CompatibilityMode> Wire for CredentialKeyPair<M> {
 
 #[cfg(test)]
 mod tests {
+    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
+    use curve25519_dalek::traits::Identity;
+
     use super::*;
-    use crate::zkgroup::test_util::unhex;
+    use crate::zkgroup::test_util::{assert_zeroize_on_drop, unhex};
+
+    fn mac() -> Credential {
+        Credential {
+            t: Scalar::from(7u8),
+            U: Scalar::from(11u8) * RISTRETTO_BASEPOINT_POINT,
+            V: Scalar::from(13u8) * RISTRETTO_BASEPOINT_POINT,
+        }
+    }
+
+    #[test]
+    fn debug_prints_no_mac() {
+        assert_eq!(format!("{:?}", mac()), "Credential { .. }");
+    }
+
+    #[test]
+    fn zeroize_wipes_the_mac() {
+        let mut mac = mac();
+        mac.zeroize();
+        assert_eq!(mac.t, Scalar::ZERO);
+        assert_eq!(mac.U, RistrettoPoint::identity());
+        assert_eq!(mac.V, RistrettoPoint::identity());
+        assert_zeroize_on_drop::<Credential>();
+    }
     use crate::zkgroup::wire::{deserialize, serialize};
 
     #[test]

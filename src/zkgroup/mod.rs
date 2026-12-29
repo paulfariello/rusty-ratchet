@@ -42,3 +42,48 @@ pub use timestamp::{Timestamp, SECONDS_PER_DAY};
 mod oracle;
 #[cfg(test)]
 mod test_util;
+
+// Secret-bearing values must not be duplicated implicitly: each copy would escape the zeroizing
+// `Drop`. Stable rustdoc does not check the error code of a `compile_fail` test, so the first,
+// `no_run`, test names the same types: a moved or renamed type fails it instead of passing the
+// others for the wrong reason.
+/// ```no_run
+/// fn clone<T: Clone + std::fmt::Debug>() {}
+/// clone::<rusty_ratchet::zkgroup::profile_key_encryption::ProfileKeyStruct>();
+/// clone::<rusty_ratchet::zkgroup::profile_key_commitment::CommitmentWithSecretNonce>();
+/// clone::<rusty_ratchet::zkgroup::zkcredential::credentials::Credential>();
+/// clone::<rusty_ratchet::zkgroup::legacy_credentials::LegacyCredential>();
+/// clone::<rusty_ratchet::zkgroup::AuthCredentialWithPni>();
+/// clone::<rusty_ratchet::zkgroup::ExpiringProfileKeyCredential>();
+/// clone::<rusty_ratchet::zkgroup::poksho::ScalarArgs>();
+/// ```
+/// ```compile_fail,E0277
+/// fn copy<T: Copy>() {}
+/// copy::<rusty_ratchet::zkgroup::profile_key_encryption::ProfileKeyStruct>();
+/// ```
+/// ```compile_fail,E0277
+/// fn copy<T: Copy>() {}
+/// copy::<rusty_ratchet::zkgroup::profile_key_commitment::CommitmentWithSecretNonce>();
+/// ```
+/// ```compile_fail,E0277
+/// fn copy<T: Copy>() {}
+/// copy::<rusty_ratchet::zkgroup::zkcredential::credentials::Credential>();
+/// ```
+/// ```compile_fail,E0277
+/// fn copy<T: Copy>() {}
+/// copy::<rusty_ratchet::zkgroup::legacy_credentials::LegacyCredential>();
+/// ```
+/// ```compile_fail,E0277
+/// fn copy<T: Copy>() {}
+/// copy::<rusty_ratchet::zkgroup::AuthCredentialWithPni>();
+/// ```
+/// ```compile_fail,E0277
+/// fn copy<T: Copy>() {}
+/// copy::<rusty_ratchet::zkgroup::ExpiringProfileKeyCredential>();
+/// ```
+/// ```compile_fail,E0277
+/// fn copy<T: Copy>() {}
+/// copy::<rusty_ratchet::zkgroup::poksho::ScalarArgs>();
+/// ```
+#[cfg(doctest)]
+struct ZkgroupSecretsAreNotCopy;

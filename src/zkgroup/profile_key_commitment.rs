@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::profile_key_encryption::{key_and_uuid, ProfileKeyStruct, PROFILE_KEY_LEN};
 use super::sho::{sho, ShoExt};
@@ -48,15 +49,38 @@ pub struct Commitment {
 
 wire_struct!(Commitment { J1, J2, J3 });
 
-/// The commitment plus its nonce `j3`, which credential request proofs need.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The commitment plus its nonce `j3`, which credential request proofs need. `j3` and the
+/// commitment together give away the profile key, so `j3` is wiped on drop and never printed.
+#[derive(Clone, PartialEq, Eq)]
 pub struct CommitmentWithSecretNonce {
     pub commitment: Commitment,
     pub j3: Scalar,
 }
 
+impl Zeroize for CommitmentWithSecretNonce {
+    fn zeroize(&mut self) {
+        self.j3.zeroize();
+    }
+}
+
+impl Drop for CommitmentWithSecretNonce {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for CommitmentWithSecretNonce {}
+
+impl std::fmt::Debug for CommitmentWithSecretNonce {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CommitmentWithSecretNonce")
+            .field("commitment", &self.commitment)
+            .finish_non_exhaustive()
+    }
+}
+
 impl CommitmentWithSecretNonce {
-    pub fn new(profile_key: ProfileKeyStruct, uuid: [u8; 16]) -> Self {
+    pub fn new(profile_key: &ProfileKeyStruct, uuid: [u8; 16]) -> Self {
         let system = SystemParams::get();
         let j3 = Self::calc_j3(profile_key.bytes, uuid);
         Self {
@@ -82,8 +106,30 @@ impl CommitmentWithSecretNonce {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zkgroup::test_util::unhex;
+    use crate::zkgroup::test_util::{assert_zeroize_on_drop, test_array_16, test_array_32, unhex};
     use crate::zkgroup::wire::serialize;
+
+    fn commitment() -> CommitmentWithSecretNonce {
+        let uuid = test_array_16(100);
+        CommitmentWithSecretNonce::new(&ProfileKeyStruct::new(test_array_32(100), uuid), uuid)
+    }
+
+    #[test]
+    fn debug_prints_the_commitment_but_not_the_nonce() {
+        let commitment = commitment();
+        let printed = format!("{commitment:?}");
+        assert!(printed.contains(&format!("{:?}", commitment.commitment)));
+        assert!(!printed.contains(&format!("{:?}", commitment.j3)));
+        assert!(!printed.contains("j3"));
+    }
+
+    #[test]
+    fn zeroize_wipes_the_nonce() {
+        let mut commitment = commitment();
+        commitment.zeroize();
+        assert_eq!(commitment.j3, Scalar::ZERO);
+        assert_zeroize_on_drop::<CommitmentWithSecretNonce>();
+    }
 
     #[test]
     fn system_params_match_libsignal_hardcoded_bytes() {

@@ -98,7 +98,7 @@ impl ProfileKey {
         let profile_key = ProfileKeyStruct::new(self.bytes, uuid);
         ProfileKeyCommitment {
             reserved: Reserved::default(),
-            commitment: CommitmentWithSecretNonce::new(profile_key, uuid).commitment,
+            commitment: CommitmentWithSecretNonce::new(&profile_key, uuid).commitment,
         }
     }
 

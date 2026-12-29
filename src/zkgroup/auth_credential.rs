@@ -38,7 +38,7 @@ wire_struct!(AuthCredentialWithPniResponse { version, proof });
 public_bytes!(AuthCredentialWithPniResponse);
 
 /// A received credential, kept by the client until its redemption day is over.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AuthCredentialWithPni {
     version: ZkcVersion,
     credential: Credential,
@@ -55,6 +55,14 @@ wire_struct!(AuthCredentialWithPni {
     redemption_time
 });
 public_bytes!(AuthCredentialWithPni);
+
+impl std::fmt::Debug for AuthCredentialWithPni {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthCredentialWithPni")
+            .field("redemption_time", &self.redemption_time)
+            .finish_non_exhaustive()
+    }
+}
 
 /// Sent to the groups server, which learns the encrypted ACI and PNI and the redemption day.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -303,6 +311,24 @@ mod tests {
 
     fn group() -> GroupSecretParams {
         GroupSecretParams::derive_from_master_key(GroupMasterKey::new(test_array_32(100)))
+    }
+
+    #[test]
+    fn debug_prints_no_mac() {
+        let server = ServerSecretParams::generate(test_array_32(0));
+        let credential = server
+            .issue_auth_credential_with_pni(test_array_32(200), ACI, PNI, day(123_456))
+            .receive(&server.public_params(), ACI, PNI, day(123_456))
+            .unwrap();
+        let printed = format!("{credential:?}");
+        assert!(printed.contains("redemption_time"), "{printed}");
+        for secret in [
+            format!("{:?}", credential.credential.t),
+            format!("{:?}", credential.credential.U),
+            format!("{:?}", credential.credential.V),
+        ] {
+            assert!(!printed.contains(&secret), "{printed}");
+        }
     }
 
     #[test]

@@ -9,7 +9,7 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
 use curve25519_dalek::traits::MultiscalarMul;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::sho::{ShoApi, ShoExt, ShoHmacSha256};
 
@@ -25,8 +25,34 @@ pub enum PokshoError {
 
 pub type Name = Cow<'static, str>;
 
+/// The witnesses of a proof, wiped on drop. Values left behind by the map's reallocations are
+/// not; a statement has a handful of scalars and is built in one go.
 #[derive(Clone, Default)]
 pub struct ScalarArgs(HashMap<Name, Scalar>);
+
+impl Zeroize for ScalarArgs {
+    fn zeroize(&mut self) {
+        self.0.values_mut().for_each(Zeroize::zeroize);
+    }
+}
+
+impl Drop for ScalarArgs {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for ScalarArgs {}
+
+impl std::fmt::Debug for ScalarArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut names: Vec<&str> = self.0.keys().map(AsRef::as_ref).collect();
+        names.sort_unstable();
+        f.debug_struct("ScalarArgs")
+            .field("names", &names)
+            .finish_non_exhaustive()
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct PointArgs(HashMap<Name, RistrettoPoint>);
@@ -37,7 +63,9 @@ impl ScalarArgs {
     }
 
     pub fn add(&mut self, name: impl Into<Name>, value: Scalar) {
-        self.0.insert(name.into(), value);
+        if let Some(mut replaced) = self.0.insert(name.into(), value) {
+            replaced.zeroize();
+        }
     }
 }
 
@@ -217,8 +245,8 @@ impl Statement {
         }
         nonce_sho.ratchet();
         nonce_sho.absorb_and_ratchet(message);
-        let nonces: Zeroizing<Vec<Scalar>> = nonce_sho
-            .squeeze_and_ratchet(secrets.len() * 64)
+        let wide_nonces = Zeroizing::new(nonce_sho.squeeze_and_ratchet(secrets.len() * 64));
+        let nonces: Zeroizing<Vec<Scalar>> = wide_nonces
             .as_chunks::<64>()
             .0
             .iter()
@@ -311,11 +339,34 @@ pub fn verify_signature(
 
 #[cfg(test)]
 mod tests {
+    use zeroize::Zeroize;
+
     use super::*;
-    use crate::zkgroup::test_util::unhex;
+    use crate::zkgroup::test_util::{assert_zeroize_on_drop, unhex};
 
     fn wide(offset: u8) -> Scalar {
         Scalar::from_bytes_mod_order_wide(&std::array::from_fn(|i| offset + i as u8))
+    }
+
+    #[test]
+    fn scalar_args_debug_prints_names_only() {
+        let mut args = ScalarArgs::new();
+        args.add("y", wide(1));
+        args.add("x", wide(2));
+        let printed = format!("{args:?}");
+        assert_eq!(printed, r#"ScalarArgs { names: ["x", "y"], .. }"#);
+    }
+
+    #[test]
+    fn scalar_args_zeroize_wipes_every_value() {
+        let mut args = ScalarArgs::new();
+        args.add("x", wide(1));
+        args.add("y", wide(2));
+        args.add("y", wide(3));
+        args.zeroize();
+        assert!(args.0.values().all(|value| *value == Scalar::ZERO));
+        assert_eq!(args.0.len(), 2);
+        assert_zeroize_on_drop::<ScalarArgs>();
     }
 
     #[test]
