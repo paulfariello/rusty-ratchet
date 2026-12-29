@@ -9,6 +9,7 @@
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
 use curve25519_dalek::traits::{Identity, MultiscalarMul};
+use subtle::ConstantTimeEq;
 
 use super::attributes::{
     encrypt_pair, ClearAttribute, DomainKeyPair, DomainPublicKey, EncryptionDomain,
@@ -87,6 +88,8 @@ struct Layout<'a> {
     misuse: Option<&'static str>,
 }
 
+const DIFFERENT_KEYS: &str = "one key ID used with different keys";
+
 fn indexed(prefix: &str, index: usize) -> Name {
     format!("{prefix}{index}").into()
 }
@@ -110,14 +113,14 @@ impl<'a> Layout<'a> {
     fn push(&mut self, key: Option<KeyEntry>) -> bool {
         let width = if key.is_some() { 2 } else { 1 };
         if self.point_count + width > NUM_SUPPORTED_ATTRS {
-            self.misuse = Some("a presentation holds at most six attribute points");
+            self.reject("a presentation holds at most six attribute points");
             return false;
         }
         let slot = match key {
             None => Slot::Revealed,
             Some(entry) => match self.keys.iter().position(|k| k.id == entry.id) {
                 Some(known) if self.keys[known].proven != entry.proven => {
-                    self.misuse = Some("one key ID used with different keys");
+                    self.reject(DIFFERENT_KEYS);
                     return false;
                 }
                 Some(known) => Slot::Encrypted { key: known },
@@ -132,6 +135,10 @@ impl<'a> Layout<'a> {
         self.slots.push(slot);
         self.point_count += width;
         true
+    }
+
+    fn reject(&mut self, why: &'static str) {
+        self.misuse = Some(why);
     }
 
     fn check(&self) -> Result<()> {
@@ -327,10 +334,17 @@ impl<'a> PresentationProver<'a> {
         key: &DomainKeyPair<D>,
         proven: Option<ProvenKey>,
     ) -> Self {
+        let secret = key.secret();
+        let known = self.secrets.iter().find(|(id, _)| *id == D::ID);
+        // An unverified key leaves no public point for the layout to compare, so the secrets are.
+        if known.is_some_and(|(_, other)| !bool::from(other.ct_eq(&secret))) {
+            self.layout.reject(DIFFERENT_KEYS);
+            return self;
+        }
         if self.layout.push(Some(KeyEntry { id: D::ID, proven })) {
             self.plaintext.extend(attribute.to_points());
-            if self.secrets.iter().all(|(id, _)| *id != D::ID) {
-                self.secrets.push((D::ID, key.secret()));
+            if known.is_none() {
+                self.secrets.push((D::ID, secret));
             }
         }
         self
@@ -609,6 +623,22 @@ mod tests {
             .encrypted(&hidden(), &key)
             .encrypted_with_unverified_key(&hidden(), &key);
         assert!(matches!(present(mixed), Err(Error::Usage(_))));
+    }
+
+    #[test]
+    fn one_key_id_with_two_unverified_keys_is_refused() {
+        let server = CredentialKeyPair::<StandardMode>::generate([1; RANDOMNESS_LEN]);
+        let credential = issued(&server);
+        let key = DomainKeyPair::<Example>::derive(&mut sho(b"key", b""));
+        let other = DomainKeyPair::<Example>::derive(&mut sho(b"other key", b""));
+        let present = |second: &DomainKeyPair<Example>| {
+            PresentationProver::new(b"")
+                .encrypted_with_unverified_key(&hidden(), &key)
+                .encrypted_with_unverified_key(&[revealed(), revealed()], second)
+                .prove::<StandardMode>(server.public_key(), &credential, [3; RANDOMNESS_LEN])
+        };
+        assert!(present(&key).is_ok());
+        assert!(matches!(present(&other), Err(Error::Usage(_))));
     }
 
     #[test]
