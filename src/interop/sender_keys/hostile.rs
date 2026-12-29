@@ -3,6 +3,7 @@
 
 use prost::Message;
 
+use super::super::super::cipher::aes_cbc_decrypt;
 use super::super::super::curve::PrivateKey;
 use super::super::super::proto;
 use super::super::super::ratchet::work;
@@ -86,6 +87,36 @@ fn message_signed_by_another_key_is_rejected() {
     assert_eq!(bob.decrypt(&from, &genuine).unwrap(), b"genuine");
 }
 
+/// The chain key is random, so a fixed block decrypts with valid PKCS#7 padding about once in
+/// 256 runs: it is then a genuine (if meaningless) message. Bob's message key for `iteration`
+/// tells which variant of `ciphertext` is padding-invalid; only the last block holds the
+/// padding, so that is the block to vary.
+fn padding_invalid_under(
+    bob: &mut Native,
+    from: &Address,
+    chain_id: u32,
+    iteration: u32,
+    ciphertext: &[u8],
+) -> Vec<u8> {
+    let mut record =
+        native::SenderKeyRecord::deserialize(&bob.record(from, GROUP).unwrap()).unwrap();
+    let mut chain = record
+        .state_for_chain_id_mut(chain_id)
+        .unwrap()
+        .chain_key()
+        .unwrap();
+    while chain.iteration < iteration {
+        chain = chain.next().unwrap();
+    }
+    let key = chain.message_key();
+    let mut ciphertext = ciphertext.to_vec();
+    while aes_cbc_decrypt(&key.cipher_key, &key.iv, &ciphertext).is_ok() {
+        let last = ciphertext.len() - 1;
+        ciphertext[last] = ciphertext[last].wrapping_add(1);
+    }
+    ciphertext
+}
+
 #[test]
 fn validly_signed_garbage_does_not_consume_the_iteration() {
     let (mut alice, mut bob, from) = established();
@@ -93,10 +124,12 @@ fn validly_signed_garbage_does_not_consume_the_iteration() {
     let genuine = alice.encrypt(GROUP, b"genuine");
     let chain_id = chain_id_of(&genuine);
     for ciphertext in [&[][..], &[0u8; 15][..], &[0u8; 16][..], &[0x55u8; 48][..]] {
-        let garbage = signed(&key, GROUP, chain_id, 0, ciphertext);
-        assert_rejected_untouched(&mut bob, &from, &garbage);
-        let ahead = signed(&key, GROUP, chain_id, 40, ciphertext);
-        assert_rejected_untouched(&mut bob, &from, &ahead);
+        for iteration in [0, 40] {
+            let ciphertext =
+                padding_invalid_under(&mut bob, &from, chain_id, iteration, ciphertext);
+            let garbage = signed(&key, GROUP, chain_id, iteration, &ciphertext);
+            assert_rejected_untouched(&mut bob, &from, &garbage);
+        }
     }
     assert_eq!(bob.decrypt(&from, &genuine).unwrap(), b"genuine");
 }
