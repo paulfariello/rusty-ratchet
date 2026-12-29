@@ -114,8 +114,10 @@ tests reach its RNG through `rand07 = { package = "rand" }`.
 - Constant-time: MAC comparison via `subtle`; scalar and DH from dalek only.
 - Zeroization is partial. Derived root, chain and message keys, DH outputs and
   XEdDSA scalars are held in `Zeroizing` buffers and wiped on drop. Persisted
-  session keys (root, chain and skipped message keys, ratchet private keys)
-  live as plain `Vec<u8>` inside the prost `SessionStructure` and are copied
+  session keys (root, chain and skipped message keys, ratchet private keys,
+  and the SPQR state with its chain keys, skipped keys and ML-KEM
+  decapsulation state) live as plain `Vec<u8>` inside the prost
+  `SessionStructure` and are copied
   when records are decoded, serialized and archived; serialization outputs and
   some curve25519-dalek temporaries are not wiped either.
 - Skipped message keys: bounded (2000/chain, 25000 jump) to avoid DoS; a key
@@ -199,7 +201,9 @@ tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src
   costs up to 25000 HMACs on the current session and 2000 on each archived one,
   two X25519 agreements per session on a new ratchet key, and on v4 sessions
   SPQR chain steps too, an HKDF extract and expand each: up to 25000 on the
-  current session and 2001 on each archived one.
+  current session and 2001 on each archived one, plus the SPQR braid's
+  processing of the message (erasure decoding and at most one ML-KEM-768
+  operation) on each session tried.
 - A record holding more than 3 archived sessions (written by libsignal v0.20
   or an earlier version of this crate) keeps its 3 newest ones when it is
   loaded; current libsignal keeps them all until it next archives a session.

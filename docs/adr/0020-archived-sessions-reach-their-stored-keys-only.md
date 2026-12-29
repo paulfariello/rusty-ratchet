@@ -28,7 +28,9 @@ archived session knows and still ask it for 25 000 steps.
 - The current session keeps libsignal's reach (25 000 on both ratchets).
 - A forged message now costs at most 25 000 HMACs and 25 000 SPQR steps on the current session,
   and 2 000 HMACs and 2 001 SPQR steps on each archived one: about 62 000 derivations instead of
-  200 000 for a v4 record with 3 archived sessions. `src/interop/hostile.rs` and `pq_hostile.rs`
+  200 000 for a v4 record with 3 archived sessions, plus on each session tried up to two X25519
+  agreements and the SPQR braid's processing (erasure decoding and at most one ML-KEM-768
+  operation). `src/interop/hostile.rs` and `pq_hostile.rs`
   count them with a test-only counter.
 
 ## Consequences

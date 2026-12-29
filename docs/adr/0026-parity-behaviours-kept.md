@@ -17,7 +17,9 @@ guarantees. The oracle tests cannot flag them, as libsignal behaves the same way
   That session becomes current and archives the real one: a server holding 4 or more old v3
   pre key messages without a one time pre key can push the real session out of the record, and
   our replies then go on a session the peer may have deleted. Availability only: a retry request
-  or a session reset recovers.
+  or a session reset recovers. The server hands out bundles, so it can itself omit the one time
+  pre key and replay the resulting message later; it needs only the signed pre key that message
+  names to still be in our store (`get_signed_pre_key`).
 - A message whose ratchet key a session knows and whose counter that chain has passed with no
   stored key is `DuplicateMessage`, decided before any MAC, and ends the search of the archived
   sessions.
@@ -40,5 +42,6 @@ guarantees. The oracle tests cannot flag them, as libsignal behaves the same way
 
 - No code, wire or API change.
 - A caller must not take a registration id as authentic, must deduplicate v3 content itself if
-  replays matter to it, should keep its one time pre keys stocked so that v3 pre key messages
-  consume one, and must not treat `DuplicateMessage` as evidence that the peer sent anything.
+  replays matter to it, should keep its one time pre keys stocked (which helps against
+  an honest server only) and delete retired signed pre keys (which bounds the window of a
+  server's replay), and must not treat `DuplicateMessage` as evidence that the peer sent anything.
