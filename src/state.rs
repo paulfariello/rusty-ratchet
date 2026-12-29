@@ -387,6 +387,7 @@ impl SessionState {
 pub struct SessionRecord {
     current_session: Option<SessionState>,
     previous_sessions: Vec<Vec<u8>>,
+    tahini: Option<proto::TahiniSessionManagementState>,
 }
 
 impl SessionRecord {
@@ -401,6 +402,7 @@ impl SessionRecord {
                 .current_session
                 .map(|session| SessionState { session }),
             previous_sessions,
+            tahini: record.tahini,
         })
     }
 
@@ -408,6 +410,7 @@ impl SessionRecord {
         proto::RecordStructure {
             current_session: self.current_session.as_ref().map(|s| s.session.clone()),
             previous_sessions: self.previous_sessions.clone(),
+            tahini: self.tahini.clone(),
         }
         .encode_to_vec()
     }
@@ -463,6 +466,9 @@ impl SessionRecord {
     }
 
     pub fn promote_state(&mut self, state: SessionState) {
+        // libsignal resets its session management state with every new active session; absent,
+        // it reads as that state's defaults, which do not count changes made before.
+        self.tahini = None;
         if let Some(current) = self.current_session.take() {
             self.previous_sessions
                 .truncate(ARCHIVED_STATES_MAX_LENGTH - 1);

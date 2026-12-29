@@ -1,5 +1,6 @@
 //! The pending pre key of an unacknowledged session, checked against libsignal v0.109.3: a one
-//! time pre key id 0, and the creation time behind the 30-day expiry.
+//! time pre key id 0, the creation time behind the 30-day expiry, and the session management
+//! fields libsignal keeps in the records.
 
 use std::time::{Duration, SystemTime};
 
@@ -510,6 +511,12 @@ fn creation_time_round_trips_with_libsignal() {
     let written = alice.session_record(&bob.address());
     let pending = session_of(&written).pending_pre_key.unwrap();
     assert_eq!(pending.timestamp, CREATED);
+    assert_eq!(
+        native::SessionRecord::deserialize(&written)
+            .unwrap()
+            .serialize(),
+        written
+    );
 
     let mut native = PqNative::generate(ALICE_ACI, 1);
     native
@@ -519,4 +526,136 @@ fn creation_time_round_trips_with_libsignal() {
         .pending_pre_key
         .unwrap();
     assert_eq!(ours.timestamp, CREATED);
+}
+
+/// libsignal's session management state (the session's origin, the record's last action and
+/// direction changes) survives a record's stay in this crate, which does not maintain it.
+#[test]
+fn libsignal_session_management_fields_survive_this_crate() {
+    let mut alice = PqOracle::generate(ALICE_ACI, 1);
+    let mut bob = PqNative::generate(BOB_ACI, 2);
+    alice
+        .start_session(&bob.address(), &bob.bundle(Some(1), KYBER))
+        .unwrap();
+    let first = alice.encrypt(&bob.address(), b"hello");
+    bob.decrypt(&alice.address(), &first).unwrap();
+    let reply = bob.encrypt(&alice.address(), b"hi");
+    alice.decrypt(&bob.address(), &reply).unwrap();
+    let again = alice.encrypt(&bob.address(), b"again");
+    bob.decrypt(&alice.address(), &again).unwrap();
+
+    let written = alice.session_record(&bob.address());
+    let before = proto::RecordStructure::decode(written.as_slice()).unwrap();
+    assert!(before.tahini.is_some());
+    assert_ne!(before.current_session.as_ref().unwrap().origin, 0);
+    assert_eq!(
+        native::SessionRecord::deserialize(&written)
+            .unwrap()
+            .serialize(),
+        written
+    );
+
+    let mut carried = PqNative::adopt(
+        ALICE_ACI,
+        1,
+        &alice.identity_pair(),
+        &bob.address(),
+        &written,
+    );
+    let msg = carried.encrypt(&bob.address(), b"from the other side");
+    bob.decrypt(&carried.address(), &msg).unwrap();
+    let reply = bob.encrypt(&carried.address(), b"ok");
+    carried.decrypt(&bob.address(), &reply).unwrap();
+
+    let after =
+        proto::RecordStructure::decode(carried.session_record(&bob.address()).as_slice()).unwrap();
+    assert_eq!(after.tahini, before.tahini);
+    assert_eq!(
+        after.current_session.unwrap().origin,
+        before.current_session.unwrap().origin
+    );
+}
+
+/// libsignal resets its direction counter whenever it installs a new active session; this crate
+/// drops the state instead, which libsignal reads as its defaults. Kept, a counter at the limit
+/// plus one late message on the archived session would make libsignal archive the new session.
+#[test]
+fn a_new_session_from_this_crate_resets_libsignal_session_management() {
+    let mut alice = PqOracle::generate(ALICE_ACI, 1);
+    let mut bob = PqNative::generate(BOB_ACI, 2);
+    alice
+        .start_session(&bob.address(), &bob.bundle(Some(1), 1))
+        .unwrap();
+    let first = alice.encrypt(&bob.address(), b"hello");
+    bob.decrypt(&alice.address(), &first).unwrap();
+    let reply = bob.encrypt(&alice.address(), b"hi");
+    alice.decrypt(&bob.address(), &reply).unwrap();
+    let late = bob.encrypt(&alice.address(), b"late");
+
+    let mut record =
+        proto::RecordStructure::decode(alice.session_record(&bob.address()).as_slice()).unwrap();
+    record.tahini = Some(proto::TahiniSessionManagementState {
+        last_act: 0,
+        direction_change_ctr: 5,
+    });
+    let mut moved = PqNative::adopt(
+        ALICE_ACI,
+        1,
+        &alice.identity_pair(),
+        &bob.address(),
+        &record.encode_to_vec(),
+    );
+    moved
+        .start_session(&bob.address(), &bob.bundle(Some(2), 2))
+        .unwrap();
+    let written = moved.session_record(&bob.address());
+    assert_eq!(
+        proto::RecordStructure::decode(written.as_slice())
+            .unwrap()
+            .tahini,
+        None
+    );
+    let fresh = session_of(&written).alice_base_key;
+
+    let mut back = PqOracle::adopt(
+        ALICE_ACI,
+        1,
+        &alice.identity_pair(),
+        &bob.address(),
+        &written,
+    );
+    assert_eq!(back.decrypt(&bob.address(), &late).unwrap(), b"late");
+    let after = back.session_record(&bob.address());
+    assert_eq!(session_of(&after).alice_base_key, fresh);
+}
+
+/// The same reset when the new session comes from a pre key message this crate receives.
+#[test]
+fn a_received_pre_key_message_resets_libsignal_session_management() {
+    let mut alice = PqNative::generate(ALICE_ACI, 1);
+    let mut bob = PqNative::generate(BOB_ACI, 2);
+    alice
+        .start_session(&bob.address(), &bob.bundle(Some(1), 1))
+        .unwrap();
+    let first = alice.encrypt(&bob.address(), b"hello");
+    bob.decrypt(&alice.address(), &first).unwrap();
+
+    let key = native_addr(&alice.address()).to_string();
+    let mut record = proto::RecordStructure::decode(bob.store.sessions[&key].as_slice()).unwrap();
+    record.tahini = Some(proto::TahiniSessionManagementState {
+        last_act: 0,
+        direction_change_ctr: 5,
+    });
+    bob.store
+        .sessions
+        .insert(key.clone(), record.encode_to_vec());
+
+    alice
+        .start_session(&bob.address(), &bob.bundle(Some(2), 2))
+        .unwrap();
+    let second = alice.encrypt(&bob.address(), b"again");
+    assert_eq!(bob.decrypt(&alice.address(), &second).unwrap(), b"again");
+    let written = proto::RecordStructure::decode(bob.store.sessions[&key].as_slice()).unwrap();
+    assert_eq!(written.tahini, None);
+    assert_eq!(written.previous_sessions.len(), 1);
 }

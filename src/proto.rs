@@ -30,6 +30,9 @@ pub struct SessionStructure {
     pub pending_kyber_pre_key: Option<PendingKyberPreKey>,
     #[prost(bytes = "vec", tag = "15")]
     pub pq_ratchet_state: Vec<u8>,
+    /// libsignal's session management ("Tahini"), not implemented here: kept as read.
+    #[prost(int32, tag = "16")]
+    pub origin: i32,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -96,6 +99,17 @@ pub struct RecordStructure {
     pub current_session: Option<SessionStructure>,
     #[prost(bytes = "vec", repeated, tag = "2")]
     pub previous_sessions: Vec<Vec<u8>>,
+    /// The only member of libsignal's `session_management_state` oneof, kept as read.
+    #[prost(message, optional, tag = "3")]
+    pub tahini: Option<TahiniSessionManagementState>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TahiniSessionManagementState {
+    #[prost(int32, tag = "1")]
+    pub last_act: i32,
+    #[prost(uint32, tag = "2")]
+    pub direction_change_ctr: u32,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
