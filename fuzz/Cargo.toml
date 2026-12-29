@@ -1,0 +1,440 @@
+[package]
+name = "rusty-ratchet-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rand = "0.10"
+rusty-ratchet = { path = ".." }
+
+[features]
+default = ["zkgroup", "sealed-sender", "sender-keys", "message-backup"]
+zkgroup = ["rusty-ratchet/zkgroup"]
+sealed-sender = ["rusty-ratchet/sealed-sender"]
+sender-keys = ["rusty-ratchet/sender-keys"]
+message-backup = ["rusty-ratchet/message-backup"]
+
+# Its own workspace, so that the crate's workspace never builds libFuzzer.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "public_key"
+path = "fuzz_targets/public_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "private_key"
+path = "fuzz_targets/private_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "identity_key"
+path = "fuzz_targets/identity_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "identity_key_pair"
+path = "fuzz_targets/identity_key_pair.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kem_public_key"
+path = "fuzz_targets/kem_public_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kem_secret_key"
+path = "fuzz_targets/kem_secret_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kem_key_pair"
+path = "fuzz_targets/kem_key_pair.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "service_id_binary"
+path = "fuzz_targets/service_id_binary.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "service_id_fixed_width"
+path = "fuzz_targets/service_id_fixed_width.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "service_id_string"
+path = "fuzz_targets/service_id_string.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scannable_fingerprint"
+path = "fuzz_targets/scannable_fingerprint.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pre_key_message"
+path = "fuzz_targets/pre_key_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ratchet_message"
+path = "fuzz_targets/ratchet_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decryption_error_message"
+path = "fuzz_targets/decryption_error_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plaintext_content"
+path = "fuzz_targets/plaintext_content.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "session_record"
+path = "fuzz_targets/session_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pre_key_record"
+path = "fuzz_targets/pre_key_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "signed_pre_key_record"
+path = "fuzz_targets/signed_pre_key_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kyber_pre_key_record"
+path = "fuzz_targets/kyber_pre_key_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "server_certificate"
+path = "fuzz_targets/server_certificate.rs"
+test = false
+doc = false
+bench = false
+required-features = ["sealed-sender"]
+
+[[bin]]
+name = "sender_certificate"
+path = "fuzz_targets/sender_certificate.rs"
+test = false
+doc = false
+bench = false
+required-features = ["sealed-sender"]
+
+[[bin]]
+name = "unidentified_sender_message_content"
+path = "fuzz_targets/unidentified_sender_message_content.rs"
+test = false
+doc = false
+bench = false
+required-features = ["sealed-sender"]
+
+[[bin]]
+name = "sealed_sender_message"
+path = "fuzz_targets/sealed_sender_message.rs"
+test = false
+doc = false
+bench = false
+required-features = ["sealed-sender"]
+
+[[bin]]
+name = "sealed_sender_decrypt"
+path = "fuzz_targets/sealed_sender_decrypt.rs"
+test = false
+doc = false
+bench = false
+required-features = ["sealed-sender"]
+
+[[bin]]
+name = "sealed_sender_v2_sent_message"
+path = "fuzz_targets/sealed_sender_v2_sent_message.rs"
+test = false
+doc = false
+bench = false
+required-features = ["sealed-sender"]
+
+[[bin]]
+name = "sealed_sender_service_id"
+path = "fuzz_targets/sealed_sender_service_id.rs"
+test = false
+doc = false
+bench = false
+required-features = ["sealed-sender"]
+
+[[bin]]
+name = "sender_key_message"
+path = "fuzz_targets/sender_key_message.rs"
+test = false
+doc = false
+bench = false
+required-features = ["sender-keys"]
+
+[[bin]]
+name = "sender_key_distribution_message"
+path = "fuzz_targets/sender_key_distribution_message.rs"
+test = false
+doc = false
+bench = false
+required-features = ["sender-keys"]
+
+[[bin]]
+name = "sender_key_record"
+path = "fuzz_targets/sender_key_record.rs"
+test = false
+doc = false
+bench = false
+required-features = ["sender-keys"]
+
+[[bin]]
+name = "backup_archive"
+path = "fuzz_targets/backup_archive.rs"
+test = false
+doc = false
+bench = false
+required-features = ["message-backup"]
+
+[[bin]]
+name = "backup_plaintext"
+path = "fuzz_targets/backup_plaintext.rs"
+test = false
+doc = false
+bench = false
+required-features = ["message-backup"]
+
+[[bin]]
+name = "zk_server_public_params"
+path = "fuzz_targets/zk_server_public_params.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_server_secret_params"
+path = "fuzz_targets/zk_server_secret_params.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_group_secret_params"
+path = "fuzz_targets/zk_group_secret_params.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_group_public_params"
+path = "fuzz_targets/zk_group_public_params.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_uuid_ciphertext"
+path = "fuzz_targets/zk_uuid_ciphertext.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_profile_key_ciphertext"
+path = "fuzz_targets/zk_profile_key_ciphertext.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_group_blob"
+path = "fuzz_targets/zk_group_blob.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_profile_key_version_hex"
+path = "fuzz_targets/zk_profile_key_version_hex.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_profile_key_commitment"
+path = "fuzz_targets/zk_profile_key_commitment.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_auth_credential_response"
+path = "fuzz_targets/zk_auth_credential_response.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_auth_credential"
+path = "fuzz_targets/zk_auth_credential.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_auth_credential_presentation"
+path = "fuzz_targets/zk_auth_credential_presentation.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_profile_key_credential_request_context"
+path = "fuzz_targets/zk_profile_key_credential_request_context.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_profile_key_credential_request"
+path = "fuzz_targets/zk_profile_key_credential_request.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_expiring_profile_key_credential_response"
+path = "fuzz_targets/zk_expiring_profile_key_credential_response.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_expiring_profile_key_credential"
+path = "fuzz_targets/zk_expiring_profile_key_credential.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_expiring_profile_key_credential_presentation"
+path = "fuzz_targets/zk_expiring_profile_key_credential_presentation.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_endorsement_root_key_pair"
+path = "fuzz_targets/zk_endorsement_root_key_pair.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_group_send_derived_key_pair"
+path = "fuzz_targets/zk_group_send_derived_key_pair.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_group_send_endorsements_response"
+path = "fuzz_targets/zk_group_send_endorsements_response.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_group_send_endorsement"
+path = "fuzz_targets/zk_group_send_endorsement.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_group_send_token"
+path = "fuzz_targets/zk_group_send_token.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]
+
+[[bin]]
+name = "zk_group_send_full_token"
+path = "fuzz_targets/zk_group_send_full_token.rs"
+test = false
+doc = false
+bench = false
+required-features = ["zkgroup"]

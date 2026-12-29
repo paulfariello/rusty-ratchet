@@ -221,8 +221,9 @@ tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src
 
 ## Not done
 
-- No independent review or audit of the crypto code, no fuzzing, no
-  constant-time verification beyond using `subtle` for MAC and key comparisons.
+- No independent review or audit of the crypto code, no coverage-guided
+  fuzzing campaign (a stable no-panic target per public parser runs with the
+  tests, ADR 0025), no constant-time verification beyond using `subtle` for MAC and key comparisons.
   Variable-time Edwards verification is on public data only.
 - `previous_counter` is written but not used to pre-skip keys; late messages
   from an old chain rely on the five retained receiver chains, like libsignal.

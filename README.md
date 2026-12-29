@@ -143,6 +143,31 @@ numbers, sealed sender v2, PQXDH and v4 messages; ADR 0003 and 0006), and v0.109
 The oracle tests and their fixtures depend on libsignal from git, which a published crate cannot,
 so they are left out of the package (ADR 0013): run the tests from the repository.
 
+### Fuzzing
+
+Every public parser has a no-panic target in `tests/parsers/harness.rs` (ADR 0025). Like the
+oracle tests, they run from the repository: `tests/` and `fuzz/` are not packaged. `cargo test`
+runs each one for a small fixed budget: its seeds, then mutations of them and random inputs. Raise
+the budget for a longer campaign:
+
+```sh
+RR_FUZZ_SCALE=50 cargo test --release --all-features --test parsers
+RR_FUZZ_SECONDS=60 cargo test --release --all-features --test parsers zk_
+RR_FUZZ_SEED=7 cargo test --all-features --test parsers   # other inputs
+```
+
+Each target has its own default number of mutated inputs (200 to 10,000, by its speed and
+value); `RR_FUZZ_SCALE` multiplies them, `RR_FUZZ_SECONDS` sets the time per target instead,
+and `RR_FUZZ_SEED` picks other inputs than the fixed default. A panic prints the target, the seed and the input.
+
+With a nightly toolchain and `cargo install cargo-fuzz`, the same targets run under libFuzzer
+from `fuzz/`, starting from the seeds:
+
+```sh
+RR_FUZZ_CORPUS=$PWD/fuzz/corpus cargo test --all-features --test parsers write_seed_corpus
+cd fuzz && cargo +nightly fuzz run session_record corpus/session_record
+```
+
 ## Publishing
 
 Check the package before publishing:
@@ -152,8 +177,8 @@ cargo package --list
 cargo publish --dry-run
 ```
 
-The list must hold no `src/interop/`, `src/fixtures/`, `src/spqr/tests.rs` or
-`src/zkgroup/oracle.rs`, and the packaged `Cargo.toml` no libsignal dependency.
+The list must hold no `src/interop/`, `src/fixtures/`, `src/spqr/tests.rs`,
+`src/zkgroup/oracle.rs`, `tests/` or `fuzz/`, and the packaged `Cargo.toml` no libsignal dependency.
 
 ## License
 
