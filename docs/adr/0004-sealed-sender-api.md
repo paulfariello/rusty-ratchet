@@ -31,8 +31,8 @@ PQXDH (v4) sessions, which this crate does not have yet.
   the certificate, refuses this device's own envelopes, then decrypts the session message. A
   rejected envelope never reaches the store. Sender key and plaintext contents are left to the
   caller (`sealed_sender_decrypt_to_usmc` plus `SenderCertificate::validate`, since ADR 0021
-  `validated`, which alone exposes the sender; ADR 0021 also adds policy variants of both
-  conveniences).
+  `validated`, whose result exposes the sender; reading it unvalidated is deprecated. ADR 0021
+  also adds policy variants of both conveniences).
 - **Wire choices follow current Signal clients.** v2 is sent in the ServiceId format (`0x23`); the
   UUID format (`0x22`) is still parsed. Received v2 messages are `0x22`. Major version 0 is
   accepted as v1, as Signal clients do. `SealedSenderV2SentMessage` parses and fans out sent

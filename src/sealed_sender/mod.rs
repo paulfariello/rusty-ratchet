@@ -39,8 +39,8 @@ use crate::Aci;
 const V1_MAJOR: u8 = 1;
 const V2_MAJOR: u8 = 2;
 
-/// Opens the envelope only: the sender certificate is parsed but not validated, and its
-/// sender can be read only from [`SenderCertificate::validated`].
+/// Opens the envelope only: the sender certificate is parsed but not validated. Read its
+/// sender from [`SenderCertificate::validated`]; the unvalidated getters are deprecated.
 /// Accepts v1 and v2 (as delivered to one recipient).
 pub fn sealed_sender_decrypt_to_usmc(
     ciphertext: &[u8],

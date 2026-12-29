@@ -87,7 +87,8 @@ so neither can be a runtime dependency.
   (`MAX_ARCHIVED_SESSIONS`), instead of libsignal v0.20's 40. Every archived session is tried for
   each incoming message before its MAC can be checked, up to 25 000 chain steps each (and as many
   SPQR steps on v4 sessions), so the cap bounds the unauthenticated work a forged message costs at
-  4 sessions instead of 41.
+  4 sessions instead of 41. Since ADR 0020 an archived session takes at most 2 000 Double Ratchet
+  and 2 001 SPQR steps; only the current one keeps 25 000.
 - A record holding more (from libsignal v0.20 or an earlier version of this crate) keeps its
   3 newest archived sessions as soon as it is loaded. libsignal v0.109.3 keeps them all until it
   next archives a session; trimming at load bounds the cost from the first message on. A late
