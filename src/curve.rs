@@ -31,7 +31,13 @@ impl PublicKey {
     }
 
     /// Sealed sender v2 carries keys without the type byte.
+    ///
+    /// Only the canonical encoding of a point is accepted, so that equal keys have equal bytes:
+    /// X25519 ignores bit 255 and reduces u modulo p, and honest keys are always reduced.
     pub fn from_djb_bytes(raw: &[u8; KEY_LEN]) -> Result<Self> {
+        if !is_reduced(raw) {
+            return Err(Error::InvalidKey("non canonical public key"));
+        }
         if has_small_order(raw) {
             return Err(Error::InvalidKey("small order public key"));
         }
@@ -50,11 +56,8 @@ impl PublicKey {
 
     /// Below 2^255 - 19 and in the prime order subgroup; libsignal requires it of PQXDH base keys.
     pub fn is_canonical(&self) -> bool {
-        let k = &self.0;
-        let reduced = k[31] & 0x80 == 0
-            && !(k[0] >= 0u8.wrapping_sub(19) && k[1..31] == [0xFF; 30] && k[31] == 0x7F);
-        reduced
-            && MontgomeryPoint(*k)
+        is_reduced(&self.0)
+            && MontgomeryPoint(self.0)
                 .to_edwards(0)
                 .is_some_and(|point| point.is_torsion_free())
     }
@@ -194,6 +197,11 @@ impl KeyPair {
 
 fn scalar_from_hash(hash: Sha512) -> Scalar {
     Scalar::from_bytes_mod_order_wide(&hash.finalize().into())
+}
+
+/// Bit 255 clear and u < 2^255 - 19.
+fn is_reduced(k: &[u8; KEY_LEN]) -> bool {
+    k[31] & 0x80 == 0 && !(k[0] >= 0u8.wrapping_sub(19) && k[1..31] == [0xFF; 30] && k[31] == 0x7F)
 }
 
 fn has_small_order(raw: &[u8; KEY_LEN]) -> bool {

@@ -29,8 +29,8 @@ for this distribution" without matching error text, and `Error` was not public (
   `SessionNotFound`, superseding that point of ADR 0005). `is_missing_session()` covers
   `SessionNotFound` and `NoMatchingSession`; `missing_sender_key()` returns the distribution.
 - Deliberate differences from libsignal:
-  - A received ratchet key with trailing bytes or of small order is refused, as everywhere in
-    this crate; libsignal accepts both.
+  - A received ratchet key with trailing bytes, of small order or not canonically encoded
+    (ADR 0018) is refused, as everywhere in this crate; libsignal accepts all three.
   - `decryption_error_message()` accepts zero padding after the boundary byte, as clients unpad
     any content; libsignal's test helper wants the boundary byte last.
   - Timestamps are plain milliseconds (`u64`) and device ids `DeviceId`, with no range check:
