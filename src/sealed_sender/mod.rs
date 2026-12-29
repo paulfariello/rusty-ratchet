@@ -9,6 +9,8 @@ mod service_id;
 mod v1;
 mod v2;
 
+use std::fmt;
+
 use rand::{CryptoRng, Rng};
 
 pub use certificate::{
@@ -32,6 +34,7 @@ use crate::identity::IdentityKeyPair;
 use crate::message::CiphertextMessage;
 use crate::policy::ProtocolPolicy;
 use crate::store::CryptoStore;
+use crate::Aci;
 
 const V1_MAJOR: u8 = 1;
 const V2_MAJOR: u8 = 2;
@@ -123,27 +126,63 @@ pub fn sealed_sender_encrypt_with_policy<S: CryptoStore, R: CryptoRng + Rng>(
 /// The receiving account and device, to refuse envelopes this device sent itself.
 #[derive(Clone, Debug)]
 pub struct LocalAddress {
+    #[deprecated(
+        since = "0.1.1",
+        note = "build the address with `LocalAddress::new` from an `Aci`, read it with `aci`"
+    )]
     pub uuid: String,
     pub e164: Option<String>,
     pub device_id: DeviceId,
 }
 
+#[allow(deprecated)]
 impl LocalAddress {
-    /// Whether this very device sent the envelope: the same account, by uuid or by phone
+    pub fn new(aci: Aci, e164: Option<String>, device_id: DeviceId) -> Self {
+        Self {
+            uuid: crate::ServiceId::from(aci).service_id_string(),
+            e164,
+            device_id,
+        }
+    }
+
+    /// `None` when `uuid` was set to something other than a hyphenated uuid.
+    pub fn aci(&self) -> Option<Aci> {
+        match crate::ServiceId::parse_service_id_string(&self.uuid)? {
+            crate::ServiceId::Aci(aci) => Some(aci),
+            crate::ServiceId::Pni(_) => None,
+        }
+    }
+
+    /// Whether this very device sent the envelope: the same account, by ACI or by phone
     /// number as libsignal checks, and the same device. The server echoes a device's own
     /// sealed messages back to it; they must not be decrypted as coming from a peer.
     pub fn is_sender(&self, sender: &ValidatedSenderCertificate) -> bool {
-        let same_account = sender.sender_uuid() == self.uuid
+        let same_account = self.aci() == Some(sender.sender_aci())
             || matches!((sender.sender_e164(), &self.e164), (Some(a), Some(b)) if a == b);
         same_account && sender.sender_device_id() == self.device_id
     }
 
+    /// Named as the sender names it in its certificate, so a v4 pre key message binds the
+    /// same address whatever case `uuid` was written in.
     fn address(&self) -> ProtocolAddress {
-        ProtocolAddress::new(self.uuid.clone(), self.device_id)
+        let name = self.aci().map_or_else(
+            || self.uuid.clone(),
+            |aci| crate::ServiceId::from(aci).service_id_string(),
+        );
+        ProtocolAddress::new(name, self.device_id)
     }
 }
 
-#[derive(Debug)]
+/// Prints a byte string's length only.
+pub(crate) struct Redacted<'a>(pub(crate) &'a [u8]);
+
+impl fmt::Debug for Redacted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[{} bytes]", self.0.len())
+    }
+}
+
+/// `Debug` prints the sender's device, never its account, number, the group id or plaintext.
 pub struct SealedSenderDecryptionResult {
     pub sender_uuid: String,
     pub sender_e164: Option<String>,
@@ -155,15 +194,38 @@ pub struct SealedSenderDecryptionResult {
     pub used_pre_key: Option<PreKeyId>,
 }
 
+impl fmt::Debug for SealedSenderDecryptionResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SealedSenderDecryptionResult")
+            .field("sender_device_id", &self.sender_device_id)
+            .field("content_hint", &self.content_hint)
+            .field("group_id", &self.group_id.as_deref().map(Redacted))
+            .field("plaintext", &Redacted(&self.plaintext))
+            .field("used_pre_key", &self.used_pre_key)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What [`sealed_sender_decrypt_with_policy`] opened: the validated sender and the session
-/// message's plaintext with the pre keys it consumed.
-#[derive(Debug)]
+/// message's plaintext with the pre keys it consumed. `Debug` prints neither the sender's
+/// account nor the group id nor the plaintext.
 #[non_exhaustive]
 pub struct SealedSenderDecrypted {
     pub sender: ValidatedSenderCertificate,
     pub content_hint: ContentHint,
     pub group_id: Option<Vec<u8>>,
     pub decrypted: Decrypted,
+}
+
+impl fmt::Debug for SealedSenderDecrypted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SealedSenderDecrypted")
+            .field("sender", &self.sender)
+            .field("content_hint", &self.content_hint)
+            .field("group_id", &self.group_id.as_deref().map(Redacted))
+            .field("decrypted", &self.decrypted)
+            .finish()
+    }
 }
 
 /// [`sealed_sender_decrypt_with_policy`] with [`ProtocolPolicy::V3Only`].
@@ -251,6 +313,48 @@ pub(crate) mod tests_support {
     use super::proto;
     use crate::curve::{PrivateKey, PublicKey};
 
+    /// Signs encoded certificate data as it is, which may repeat fields prost would merge.
+    pub(crate) fn sign_encoded_sender_certificate(
+        server_key: &PrivateKey,
+        certificate: Vec<u8>,
+    ) -> Vec<u8> {
+        let signature = server_key
+            .calculate_signature(&certificate, &mut rng())
+            .to_vec();
+        proto::SenderCertificate {
+            certificate: Some(certificate),
+            signature: Some(signature),
+        }
+        .encode_to_vec()
+    }
+
+    pub(crate) fn certificate_data(serialized: &[u8]) -> Vec<u8> {
+        proto::SenderCertificate::decode(serialized)
+            .unwrap()
+            .certificate
+            .unwrap()
+    }
+
+    /// Encodes the sender uuid alone, as a string or as bytes, to append to certificate data.
+    pub(crate) fn encoded_sender_uuid(text: Option<&str>, bytes: Option<[u8; 16]>) -> Vec<u8> {
+        proto::SenderCertificateData {
+            sender_uuid: text
+                .map(|text| proto::SenderUuid::UuidString(text.to_string()))
+                .or(bytes.map(|bytes| proto::SenderUuid::UuidBytes(bytes.to_vec()))),
+            ..Default::default()
+        }
+        .encode_to_vec()
+    }
+
+    /// Encodes a server certificate reference alone, to append to certificate data.
+    pub(crate) fn encoded_signer_id(id: u32) -> Vec<u8> {
+        proto::SenderCertificateData {
+            signer: Some(proto::Signer::Id(id)),
+            ..Default::default()
+        }
+        .encode_to_vec()
+    }
+
     /// Signs certificate data `SenderCertificate::new` never produces: uuid bytes and a
     /// server certificate referenced by id.
     pub(crate) fn sign_sender_certificate(
@@ -279,5 +383,111 @@ pub(crate) mod tests_support {
             signature: Some(signature),
         }
         .encode_to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rand::rng;
+
+    use super::certificate::tests::{Authority, SENDER_UUID};
+    use super::*;
+    use crate::curve::KeyPair;
+    use crate::Aci;
+
+    const PLAINTEXT: &[u8] = b"the secret plaintext";
+    const GROUP_ID: &[u8] = b"the group's identifier";
+
+    fn sender() -> ValidatedSenderCertificate {
+        let authority = Authority::new(7);
+        authority
+            .issue(KeyPair::generate(&mut rng()).public_key, 3)
+            .validated(&authority.trust_roots(), 0)
+            .unwrap()
+    }
+
+    fn aci() -> Aci {
+        match crate::ServiceId::parse_service_id_string(SENDER_UUID) {
+            Some(crate::ServiceId::Aci(aci)) => aci,
+            _ => unreachable!(),
+        }
+    }
+
+    fn assert_redacted(printed: &str) {
+        for secret in [PLAINTEXT, GROUP_ID] {
+            let text = std::str::from_utf8(secret).unwrap();
+            assert!(!printed.contains(text), "{printed}");
+            assert!(!printed.contains(&format!("{secret:?}")), "{printed}");
+        }
+        assert!(!printed.contains(SENDER_UUID), "{printed}");
+        assert!(!printed.contains("15550000001"), "{printed}");
+        assert!(
+            printed.contains(&format!("[{} bytes]", PLAINTEXT.len())),
+            "{printed}"
+        );
+    }
+
+    #[test]
+    fn decryption_results_print_neither_plaintext_nor_sender() {
+        let result = SealedSenderDecryptionResult {
+            sender_uuid: SENDER_UUID.to_string(),
+            sender_e164: Some("+15550000001".to_string()),
+            sender_device_id: 3.into(),
+            content_hint: ContentHint::Resendable,
+            group_id: Some(GROUP_ID.to_vec()),
+            plaintext: PLAINTEXT.to_vec(),
+            used_pre_key: None,
+        };
+        assert_redacted(&format!("{result:?}"));
+
+        let decrypted = SealedSenderDecrypted {
+            sender: sender(),
+            content_hint: ContentHint::Resendable,
+            group_id: Some(GROUP_ID.to_vec()),
+            decrypted: Decrypted {
+                plaintext: PLAINTEXT.to_vec(),
+                pre_key_id: None,
+                kyber_pre_key_id: None,
+            },
+        };
+        assert_redacted(&format!("{decrypted:?}"));
+    }
+
+    #[test]
+    fn sealed_content_prints_no_contents_nor_sender() {
+        let content = UnidentifiedSenderMessageContent::new(
+            ContentType::PlaintextContent,
+            sender().certificate().clone(),
+            PLAINTEXT.to_vec(),
+            ContentHint::Default,
+            Some(GROUP_ID.to_vec()),
+        );
+        assert_redacted(&format!("{content:?}"));
+    }
+
+    #[test]
+    fn a_local_address_built_from_an_aci_recognises_its_own_certificate() {
+        let sender = sender();
+        let local = LocalAddress::new(aci(), None, 3.into());
+        assert_eq!(local.aci(), Some(aci()));
+        assert!(local.is_sender(&sender));
+        assert!(!LocalAddress::new(aci(), None, 4.into()).is_sender(&sender));
+        assert!(
+            !LocalAddress::new(Aci::from_uuid_bytes([1; 16]), None, 3.into()).is_sender(&sender)
+        );
+        assert_eq!(local.address().name(), SENDER_UUID);
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn the_self_send_check_ignores_the_case_of_a_string_uuid() {
+        let local = LocalAddress {
+            uuid: SENDER_UUID.to_uppercase(),
+            e164: None,
+            device_id: 3.into(),
+        };
+        assert_eq!(local.aci(), Some(aci()));
+        assert!(local.is_sender(&sender()));
+        assert_eq!(local.address().name(), SENDER_UUID);
     }
 }

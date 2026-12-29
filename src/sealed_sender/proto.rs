@@ -41,6 +41,20 @@ pub struct SenderCertificateData {
     pub signer: Option<Signer>,
 }
 
+/// Every occurrence of `SenderCertificateData`'s oneof members: prost keeps only the last one,
+/// so a certificate naming two senders or two signers would read differently elsewhere.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SenderCertificateOneofs {
+    #[prost(bytes = "vec", repeated, tag = "5")]
+    pub signer_certificates: Vec<Vec<u8>>,
+    #[prost(string, repeated, tag = "6")]
+    pub uuid_strings: Vec<String>,
+    #[prost(bytes = "vec", repeated, tag = "7")]
+    pub uuid_bytes: Vec<Vec<u8>>,
+    #[prost(uint32, repeated, packed = "false", tag = "8")]
+    pub signer_ids: Vec<u32>,
+}
+
 #[derive(Clone, PartialEq, prost::Oneof)]
 pub enum SenderUuid {
     #[prost(string, tag = "6")]

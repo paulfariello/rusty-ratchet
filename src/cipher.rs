@@ -165,11 +165,24 @@ pub fn message_decrypt<S: CryptoStore, R: CryptoRng + Rng>(
 }
 
 /// The pre key ids a new session consumed, so the caller can replenish them.
-#[derive(Debug)]
+/// `Debug` prints the plaintext's length only.
 pub struct Decrypted {
     pub plaintext: Vec<u8>,
     pub pre_key_id: Option<PreKeyId>,
     pub kyber_pre_key_id: Option<KyberPreKeyId>,
+}
+
+impl std::fmt::Debug for Decrypted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Decrypted")
+            .field(
+                "plaintext",
+                &format_args!("[{} bytes]", self.plaintext.len()),
+            )
+            .field("pre_key_id", &self.pre_key_id)
+            .field("kyber_pre_key_id", &self.kyber_pre_key_id)
+            .finish()
+    }
 }
 
 /// Checks no addresses: see [`message_decrypt_with_local_address`].
@@ -565,5 +578,19 @@ mod tests {
             failure_level(&Error::InvalidMessage("bad padding")),
             log::Level::Debug
         );
+    }
+
+    #[test]
+    fn decrypted_prints_no_plaintext() {
+        let decrypted = Decrypted {
+            plaintext: b"the secret plaintext".to_vec(),
+            pre_key_id: Some(5.into()),
+            kyber_pre_key_id: None,
+        };
+        let printed = format!("{decrypted:?}");
+        assert!(!printed.contains("secret"), "{printed}");
+        assert!(!printed.contains("116, 104, 101"), "{printed}");
+        assert!(printed.contains("[20 bytes]"), "{printed}");
+        assert!(printed.contains("pre_key_id: Some("), "{printed}");
     }
 }
