@@ -36,7 +36,8 @@ limits and record rules did not change.
   - Errors reuse existing variants: an old iteration is `DuplicateMessage`, a too far one
     `TooFarAhead`. A missing record or chain was `SessionNotFound`; ADR 0012 made it
     `NoSenderKeyState`.
-  - Chain seeds, signing private keys and skipped key seeds are wiped when a state is dropped.
+  - Chain seeds, signing private keys and skipped key seeds are wiped when a state is dropped
+    (since ADR 0027 by the prost structs that hold them, with the decoded distribution message).
 
 ## Consequences
 

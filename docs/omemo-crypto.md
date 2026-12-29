@@ -116,10 +116,9 @@ tests reach its RNG through `rand07 = { package = "rand" }`.
   XEdDSA scalars are held in `Zeroizing` buffers and wiped on drop. Persisted
   session keys (root, chain and skipped message keys, ratchet private keys,
   and the SPQR state with its chain keys, skipped keys and ML-KEM
-  decapsulation state) live as plain `Vec<u8>` inside the prost
-  `SessionStructure` and are copied
-  when records are decoded, serialized and archived; serialization outputs and
-  some curve25519-dalek temporaries are not wiped either.
+  decapsulation state) live in prost structs that wipe them on drop, archived
+  sessions included (ADR 0027). Serialization outputs, stack copies, hash and
+  AES states and some curve25519-dalek temporaries are not wiped.
 - Skipped message keys: bounded (2000/chain, 25000 jump) to avoid DoS; a key
   is removed on use (replay rejected); failed MAC must not advance or mutate
   persisted state. Before the MAC verifies, a forward jump costs one HMAC per

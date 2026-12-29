@@ -95,8 +95,8 @@ fn states(
         },
     })
     .unwrap();
-    assert_eq!(ours, theirs, "initial state");
-    ours
+    assert_eq!(*ours, theirs, "initial state");
+    ours.to_vec()
 }
 
 /// Sends with both implementations and returns the agreed result.
@@ -107,7 +107,7 @@ fn send_both(state: &[u8], seed: u64) -> std::result::Result<Sent, Error> {
         (Ok(ours), Ok(theirs)) => {
             assert_eq!(ours.message, theirs.msg, "message");
             assert_eq!(ours.key.as_deref(), theirs.key.as_ref(), "send key");
-            assert_eq!(ours.state, theirs.state, "state after send");
+            assert_eq!(*ours.state, theirs.state, "state after send");
             Ok(ours)
         }
         (Err(ours), Err(_)) => Err(ours),
@@ -125,7 +125,7 @@ fn recv_both(state: &[u8], message: &[u8]) -> std::result::Result<Received, Erro
     match (ours, theirs) {
         (Ok(ours), Ok(theirs)) => {
             assert_eq!(ours.key.as_deref(), theirs.key.as_ref(), "recv key");
-            assert_eq!(ours.state, theirs.state, "state after recv");
+            assert_eq!(*ours.state, theirs.state, "state after recv");
             Ok(ours)
         }
         (Err(ours), Err(_)) => Err(ours),
@@ -163,7 +163,7 @@ fn conversation(steps: usize, loss: f64, reorder: f64, params: ChainParams) -> u
         let from = usize::from(rng.random_bool(0.5));
         let to = 1 - from;
         let sent = send_both(&sides[from].state, rng.random()).expect("send");
-        sides[from].state = sent.state;
+        sides[from].state = sent.state.to_vec();
         if !rng.random_bool(loss) {
             sides[to].inbox.push_back((sent.message, sent.key));
         }
@@ -178,7 +178,7 @@ fn conversation(steps: usize, loss: f64, reorder: f64, params: ChainParams) -> u
             match recv_both(&side.state, &message) {
                 Ok(received) => {
                     assert_eq!(received.key, key, "receiver key");
-                    side.state = received.state;
+                    side.state = received.state.to_vec();
                 }
                 Err(Error::KeyTrimmed | Error::EpochOutOfRange) => {}
                 Err(other) => panic!("unexpected refusal {other:?}"),
@@ -254,8 +254,8 @@ fn every_state_round_trips_through_the_oracle_format() {
                 (&mut a, &mut b)
             };
             let sent = send_both(from, step).unwrap();
-            *from = sent.state;
-            *to = recv_both(to, &sent.message).unwrap().state;
+            *from = sent.state.to_vec();
+            *to = recv_both(to, &sent.message).unwrap().state.to_vec();
             let v1 = decode_state(to).unwrap().v1.unwrap();
             let braid = Braid::from_proto(&v1).unwrap();
             assert_eq!(braid.to_proto(), v1);
@@ -296,7 +296,7 @@ fn negotiation_downgrades_once_when_the_minimum_allows_it() {
     );
     let first = send_both(&a, 3).unwrap();
     assert!(first.key.is_none(), "no chain before negotiation settles");
-    a = first.state;
+    a = first.state.to_vec();
     let downgraded = recv_both(&a, &[]).unwrap();
     assert!(downgraded.state.is_empty() && downgraded.key.is_none());
 
@@ -381,7 +381,10 @@ fn send_corrupt(state: &[u8], seed: u64) {
         return;
     };
     let theirs = spqr::send(&state.to_vec(), &mut Replay(seed)).expect("oracle accepts too");
-    assert_eq!((ours.message, ours.state), (theirs.msg, theirs.state));
+    assert_eq!(
+        (ours.message, ours.state.to_vec()),
+        (theirs.msg, theirs.state)
+    );
 }
 
 fn recv_corrupt(state: &[u8], message: &[u8]) {
@@ -389,7 +392,7 @@ fn recv_corrupt(state: &[u8], message: &[u8]) {
         return;
     };
     let theirs = spqr::recv(&state.to_vec(), &message.to_vec()).expect("oracle accepts too");
-    assert_eq!(ours.state, theirs.state);
+    assert_eq!(*ours.state, theirs.state);
 }
 
 /// Every (receiver state, next message) pair of an in order conversation.
@@ -414,9 +417,9 @@ fn deliveries(steps: u64) -> Vec<(Vec<u8>, Vec<u8>)> {
             (&mut a, &mut b)
         };
         let sent = send_both(from, step).unwrap();
-        *from = sent.state;
+        *from = sent.state.to_vec();
         out.push((to.clone(), sent.message.clone()));
-        *to = recv_both(to, &sent.message).unwrap().state;
+        *to = recv_both(to, &sent.message).unwrap().state.to_vec();
     }
     out
 }

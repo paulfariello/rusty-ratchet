@@ -10,6 +10,7 @@ use super::address::{KyberPreKeyId, PreKeyId, ProtocolAddress};
 use super::curve::{KeyPair, PublicKey};
 use super::error::{Error, Result};
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 use super::message::{
     encode_addresses, CiphertextMessage, KyberPayload, PreKeyMessage, RatchetMessage,
@@ -444,7 +445,7 @@ enum ReceiverUpdate {
 struct Verified {
     ratchet_step: Option<RatchetStep>,
     receiver_update: ReceiverUpdate,
-    pq_ratchet_state: Option<Vec<u8>>,
+    pq_ratchet_state: Option<Zeroizing<Vec<u8>>>,
     plaintext: Vec<u8>,
 }
 

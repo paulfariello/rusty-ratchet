@@ -64,7 +64,7 @@ fn wrap_message_key(
     recipient_public: &PublicKey,
     agreement_with: &PublicKey,
     input: &[u8; MESSAGE_KEY_LEN],
-) -> Result<[u8; MESSAGE_KEY_LEN]> {
+) -> Result<Zeroizing<[u8; MESSAGE_KEY_LEN]>> {
     let shared = our_private.calculate_agreement(agreement_with)?;
     let ikm = Zeroizing::new(
         [
@@ -74,9 +74,9 @@ fn wrap_message_key(
         ]
         .concat(),
     );
-    let mut out = [0u8; MESSAGE_KEY_LEN];
+    let mut out = Zeroizing::new([0u8; MESSAGE_KEY_LEN]);
     Hkdf::<Sha256>::new(None, &ikm)
-        .expand(LABEL_DH, &mut out)
+        .expand(LABEL_DH, &mut *out)
         .expect("32 bytes is a valid HKDF output length");
     out.iter_mut().zip(input).for_each(|(o, i)| *o ^= i);
     Ok(out)
@@ -158,7 +158,7 @@ pub fn sealed_sender_multi_recipient_encrypt<R: CryptoRng + Rng>(
             out.extend_from_slice(&(registration_id | flags).to_be_bytes());
         }
         let recipient_key = recipient.identity_key.public_key();
-        let c = wrap_message_key(
+        let c = *wrap_message_key(
             &e.private_key,
             &e.public_key,
             recipient_key,
@@ -199,13 +199,13 @@ pub(super) fn decrypt(
     let c: &[u8; MESSAGE_KEY_LEN] = c.try_into().expect("split at length");
     let ephemeral_public = PublicKey::from_djb_bytes(e_pub.try_into().expect("split at length"))?;
 
-    let m = Zeroizing::new(wrap_message_key(
+    let m = wrap_message_key(
         our_identity.private_key(),
         &ephemeral_public,
         our_identity.public_key(),
         &ephemeral_public,
         c,
-    )?);
+    )?;
     let keys = derive_keys(&m);
     if !bool::from(
         keys.ephemeral
@@ -364,4 +364,38 @@ fn decode_varint(buf: &mut &[u8]) -> Result<u32> {
         }
     }
     Err(Error::InvalidSealedSender("recipient count too large"))
+}
+
+#[cfg(test)]
+mod tests {
+    use rand::rng;
+    use zeroize::Zeroizing;
+
+    use super::*;
+
+    #[test]
+    fn the_unwrapped_message_key_is_held_in_a_wiped_buffer() {
+        let sender = KeyPair::generate(&mut rng());
+        let recipient = KeyPair::generate(&mut rng());
+        let m = [9u8; MESSAGE_KEY_LEN];
+
+        let c = *wrap_message_key(
+            &sender.private_key,
+            &sender.public_key,
+            &recipient.public_key,
+            &recipient.public_key,
+            &m,
+        )
+        .unwrap();
+        let unwrapped: Zeroizing<[u8; MESSAGE_KEY_LEN]> = wrap_message_key(
+            &recipient.private_key,
+            &sender.public_key,
+            &recipient.public_key,
+            &sender.public_key,
+            &c,
+        )
+        .unwrap();
+
+        assert_eq!(*unwrapped, m);
+    }
 }

@@ -117,13 +117,13 @@ pub(crate) struct Params<'a> {
 /// The output of a send: the new state, the SPQR message to embed and the key
 /// to mix into the message key (none before negotiation settled on a version).
 pub(crate) struct Sent {
-    pub state: Vec<u8>,
+    pub state: Zeroizing<Vec<u8>>,
     pub message: Vec<u8>,
     pub key: Option<Zeroizing<Vec<u8>>>,
 }
 
 pub(crate) struct Received {
-    pub state: Vec<u8>,
+    pub state: Zeroizing<Vec<u8>>,
     pub key: Option<Zeroizing<Vec<u8>>>,
 }
 
@@ -144,9 +144,9 @@ fn initial_braid(
 
 /// An empty state is version 0 and stays so; anything else may still be
 /// negotiated down to `min_version` by the first message received.
-pub(crate) fn initial_state(params: Params) -> Vec<u8> {
+pub(crate) fn initial_state(params: Params) -> Zeroizing<Vec<u8>> {
     if params.version == Version::V0 {
-        return Vec::new();
+        return Zeroizing::new(Vec::new());
     }
     proto::PqRatchetState {
         version_negotiation: Some(proto::VersionNegotiation {
@@ -159,11 +159,12 @@ pub(crate) fn initial_state(params: Params) -> Vec<u8> {
         v1: initial_braid(params.version, params.direction, params.auth_key),
     }
     .encode_to_vec()
+    .into()
 }
 
 /// The state a new PQXDH session starts with. SPQR is required, as libsignal
 /// requires it: a peer without it cannot negotiate it away.
-pub(crate) fn session_initial_state(auth_key: &[u8], direction: Direction) -> Vec<u8> {
+pub(crate) fn session_initial_state(auth_key: &[u8], direction: Direction) -> Zeroizing<Vec<u8>> {
     initial_state(Params {
         direction,
         version: Version::V1,
@@ -202,7 +203,7 @@ pub(crate) fn send<R: CryptoRng + Rng>(state: &[u8], csprng: &mut R) -> Result<S
     let stored = decode_state(state)?;
     let Some(v1) = &stored.v1 else {
         return Ok(Sent {
-            state: Vec::new(),
+            state: Zeroizing::new(Vec::new()),
             message: Vec::new(),
             key: None,
         });
@@ -240,7 +241,8 @@ pub(crate) fn send<R: CryptoRng + Rng>(state: &[u8], csprng: &mut R) -> Result<S
             chain,
             v1: Some(braid.to_proto()),
         }
-        .encode_to_vec(),
+        .encode_to_vec()
+        .into(),
         message,
         key: non_empty(key),
     })
@@ -296,7 +298,7 @@ pub(crate) fn recv(state: &[u8], message: &[u8], reach: Reach) -> Result<Receive
     }
     if ours == 0 {
         return Ok(Received {
-            state: Vec::new(),
+            state: Zeroizing::new(Vec::new()),
             key: None,
         });
     }
@@ -306,20 +308,18 @@ pub(crate) fn recv(state: &[u8], message: &[u8], reach: Reach) -> Result<Receive
             // No epoch can have completed with a peer of another version, so its key comes from epoch 0.
             let mut chain = chain_from(stored.chain.as_ref(), stored.version_negotiation.as_ref())?;
             let key = non_empty(chain.recv_key(0, message.counter, reach)?);
-            let negotiation =
-                stored
-                    .version_negotiation
-                    .map(|negotiation| proto::VersionNegotiation {
-                        min_version: ours,
-                        ..negotiation
-                    });
+            let negotiation = stored.version_negotiation.map(|mut negotiation| {
+                negotiation.min_version = ours;
+                negotiation
+            });
             return Ok(Received {
                 state: proto::PqRatchetState {
                     version_negotiation: negotiation,
                     chain: Some(chain.to_proto()),
                     v1: stored.v1,
                 }
-                .encode_to_vec(),
+                .encode_to_vec()
+                .into(),
                 key,
             });
         }
@@ -344,7 +344,7 @@ pub(crate) fn recv(state: &[u8], message: &[u8], reach: Reach) -> Result<Receive
 
     let Some(v1) = &stored.v1 else {
         return Ok(Received {
-            state: Vec::new(),
+            state: Zeroizing::new(Vec::new()),
             key: None,
         });
     };
@@ -361,7 +361,8 @@ pub(crate) fn recv(state: &[u8], message: &[u8], reach: Reach) -> Result<Receive
             chain: Some(chain.to_proto()),
             v1: Some(braid.to_proto()),
         }
-        .encode_to_vec(),
+        .encode_to_vec()
+        .into(),
         key: non_empty(key),
     })
 }

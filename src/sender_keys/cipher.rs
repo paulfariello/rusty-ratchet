@@ -49,7 +49,7 @@ where
         distribution_id,
         state.chain_id(),
         chain_key.iteration,
-        *chain_key.seed,
+        &chain_key.seed,
         state.signing_public()?,
     ))
 }

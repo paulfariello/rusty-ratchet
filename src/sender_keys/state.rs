@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::convert::TryInto;
 
 use prost::Message;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::super::curve::{PrivateKey, PublicKey};
 use super::super::error::{Error, Result};
@@ -63,21 +63,8 @@ impl SenderMessageKey {
     }
 }
 
+/// Its chain seed, signing private key and skipped key seeds wipe themselves on drop (ADR 0027).
 pub(crate) struct SenderKeyState(proto::SenderKeyStateStructure);
-
-impl Drop for SenderKeyState {
-    fn drop(&mut self) {
-        if let Some(chain) = self.0.sender_chain_key.as_mut() {
-            chain.seed.zeroize();
-        }
-        if let Some(signing) = self.0.sender_signing_key.as_mut() {
-            signing.private.zeroize();
-        }
-        for key in &mut self.0.sender_message_keys {
-            key.seed.zeroize();
-        }
-    }
-}
 
 impl SenderKeyState {
     fn new(
@@ -137,7 +124,7 @@ impl SenderKeyState {
         let chain = self.0.sender_chain_key.get_or_insert_with(Default::default);
         chain.iteration = chain_key.iteration;
         chain.seed.zeroize();
-        chain.seed = chain_key.seed.to_vec();
+        chain.seed.extend_from_slice(&*chain_key.seed);
     }
 
     fn signing_key(&self) -> Result<&proto::SenderSigningKey> {
@@ -165,17 +152,15 @@ impl SenderKeyState {
         });
         if keys.len() > MAX_MESSAGE_KEYS {
             let excess = keys.len() - MAX_MESSAGE_KEYS;
-            keys.drain(..excess).for_each(|mut key| key.seed.zeroize());
+            keys.drain(..excess);
         }
     }
 
     fn take_message_key(&mut self, iteration: u32) -> Option<SenderMessageKey> {
         let keys = &mut self.0.sender_message_keys;
         let index = keys.iter().position(|key| key.iteration == iteration)?;
-        let mut key = keys.remove(index);
-        let message_key = SenderMessageKey::from_seed(&key.seed);
-        key.seed.zeroize();
-        Some(message_key)
+        let key = keys.remove(index);
+        Some(SenderMessageKey::from_seed(&key.seed))
     }
 
     /// Advances past skipped iterations, keeping their keys for late messages. Only
@@ -218,6 +203,8 @@ pub struct SenderKeyRecord {
     states: VecDeque<SenderKeyState>,
 }
 
+impl ZeroizeOnDrop for SenderKeyRecord {}
+
 impl std::fmt::Debug for SenderKeyRecord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SenderKeyRecord")
@@ -246,8 +233,14 @@ impl SenderKeyRecord {
         })
     }
 
+    /// Allocated once at its final size, so growth leaves no copy of the keys behind.
     pub fn serialize(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let len = self
+            .states
+            .iter()
+            .map(|state| prost::encoding::message::encoded_len(1, &state.0))
+            .sum();
+        let mut out = Vec::with_capacity(len);
         for state in &self.states {
             prost::encoding::message::encode(1, &state.0, &mut out);
         }

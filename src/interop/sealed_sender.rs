@@ -125,14 +125,11 @@ impl Authority {
 fn session_with_registration_id(registration_id: u16) -> recent::SessionRecord {
     use crate::proto;
     use prost::Message as _;
-    let record = proto::RecordStructure {
-        current_session: Some(proto::SessionStructure {
-            session_version: 4,
-            remote_registration_id: registration_id.into(),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
+    let mut session = proto::SessionStructure::default();
+    session.session_version = 4;
+    session.remote_registration_id = registration_id.into();
+    let mut record = proto::RecordStructure::default();
+    record.current_session = Some(session);
     recent::SessionRecord::deserialize(&record.encode_to_vec()).unwrap()
 }
 

@@ -779,11 +779,12 @@ fn forged_kyber_signature_is_rejected<A: PqParty, B: PqParty>() {
 
 fn spqr_epoch<P: PqParty>(party: &P, remote: &Address) -> u64 {
     let record = proto::RecordStructure::decode(party.session_record(remote).as_slice()).unwrap();
-    let state = record
+    let state = &record
         .current_session
+        .as_ref()
         .expect("current session")
         .pq_ratchet_state;
-    crate::spqr::current_epoch(&state).unwrap_or(0)
+    crate::spqr::current_epoch(state).unwrap_or(0)
 }
 
 /// In flight towards one side: the message and the plaintext it must decrypt to.
@@ -888,7 +889,7 @@ fn spqr_session_record_changes_implementation<A: PqParty, B: PqParty, C: PqParty
     assert_eq!(alice.decrypt(&bob.address(), &last).unwrap(), b"last");
     let record = alice.session_record(&bob.address());
     let stored = proto::RecordStructure::decode(record.as_slice()).unwrap();
-    let chains = stored.current_session.unwrap().receiver_chains;
+    let chains = &stored.current_session.as_ref().unwrap().receiver_chains;
     assert!(
         chains
             .iter()
