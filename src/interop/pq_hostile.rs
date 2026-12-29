@@ -1,12 +1,11 @@
 //! Forged, replayed, downgraded and corrupted PQXDH input: each must be refused
 //! without leaving a session, a saved identity or a consumed pre key behind.
 
-use curve25519_dalek::constants::EIGHT_TORSION;
-use curve25519_dalek::montgomery::MontgomeryPoint;
 use prost::Message;
 
 use super::super::message::{KyberPayload, PreKeyMessage, RatchetMessage};
 use super::super::proto;
+use super::hostile::re_encodings;
 use super::pq::{pq_connected, PqNative, PqOracle, PqParty};
 use super::*;
 
@@ -219,14 +218,23 @@ fn replayed_last_resort_message_is_refused_once_its_session_is_gone() {
 fn non_canonical_base_key_is_refused_before_decapsulation() {
     let (alice, mut bob, first) = first_message();
     let genuine = PreKeyMessage::try_from(first.bytes.as_slice()).unwrap();
-    let base = MontgomeryPoint(genuine.base_key().serialize()[1..].try_into().unwrap())
-        .to_edwards(0)
-        .unwrap();
-    let mut mixed_order = vec![0x05];
-    mixed_order.extend_from_slice((base + EIGHT_TORSION[1]).to_montgomery().as_bytes());
-    let attack = rebuilt(&first, |m| m.base_key = Some(mixed_order));
-    let err = refused(&mut bob, &alice.address(), &attack);
-    assert!(err.contains("non canonical"), "{err}");
+    for base_key in re_encodings(genuine.base_key()) {
+        let attack = rebuilt(&first, |m| m.base_key = Some(base_key));
+        let err = refused(&mut bob, &alice.address(), &attack);
+        assert!(err.contains("non canonical"), "{err}");
+    }
+}
+
+#[test]
+fn non_canonical_base_key_is_refused_by_the_oracle() {
+    let (mut alice, mut bob) = pq_connected::<PqNative, PqOracle>(Some(1), 1);
+    let first = alice.encrypt(&bob.address(), b"hello");
+    let genuine = PreKeyMessage::try_from(first.bytes.as_slice()).unwrap();
+    for base_key in re_encodings(genuine.base_key()) {
+        let attack = rebuilt(&first, |m| m.base_key = Some(base_key));
+        assert!(bob.decrypt(&alice.address(), &attack).is_err());
+    }
+    assert_eq!(bob.decrypt(&alice.address(), &first).unwrap(), b"hello");
 }
 
 #[test]

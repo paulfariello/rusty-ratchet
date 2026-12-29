@@ -1006,6 +1006,53 @@ mod keys {
         }
     }
 
+    /// Encodings of reduced points that are not reduced themselves: bit 255 set, or u >= p
+    /// (p + 0 and p + 1 are the small order points 0 and 1).
+    fn non_canonical_encodings() -> Vec<[u8; 32]> {
+        let mut keys: Vec<[u8; 32]> = (0..20)
+            .map(|_| {
+                let mut raw = *native::KeyPair::generate(&mut rng()).public_key.djb_bytes();
+                raw[31] |= 0x80;
+                raw
+            })
+            .collect();
+        for k in 2..=18u8 {
+            let mut raw = [0xFF; 32];
+            raw[0] = 0xED + k;
+            raw[31] = 0x7F;
+            keys.push(raw);
+            raw[31] = 0xFF;
+            keys.push(raw);
+        }
+        keys
+    }
+
+    #[test]
+    fn rejects_non_canonical_encodings_libsignal_calls_non_canonical() {
+        for raw in non_canonical_encodings() {
+            let serialized = [&[0x05][..], &raw].concat();
+            assert!(
+                native::PublicKey::deserialize(&serialized).is_err(),
+                "{raw:02x?} must be rejected"
+            );
+            assert!(native::PublicKey::from_djb_bytes(&raw).is_err());
+            let theirs = libsignal_protocol_recent::PublicKey::deserialize(&serialized).unwrap();
+            assert!(!theirs.is_canonical());
+        }
+    }
+
+    #[test]
+    fn accepts_every_key_libsignal_generates() {
+        for _ in 0..200 {
+            let v0_20 = oracle::KeyPair::generate(&mut oracle_rng()).public_key;
+            assert!(native::PublicKey::deserialize(&v0_20.serialize()).is_ok());
+            let recent =
+                libsignal_protocol_recent::KeyPair::generate(&mut rand09::rng()).public_key;
+            assert!(recent.is_canonical());
+            assert!(native::PublicKey::deserialize(&recent.serialize()).is_ok());
+        }
+    }
+
     #[test]
     fn rejects_malformed_keys() {
         assert!(native::PublicKey::deserialize(&[]).is_err());

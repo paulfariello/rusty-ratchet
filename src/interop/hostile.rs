@@ -1,6 +1,8 @@
 //! Forged, replayed and corrupted inputs: each must be rejected, or tolerated,
 //! without touching persisted state and within bounded work.
 
+use curve25519_dalek::constants::EIGHT_TORSION;
+use curve25519_dalek::montgomery::MontgomeryPoint;
 use prost::Message;
 
 use super::super::message::{PreKeyMessage, RatchetMessage};
@@ -66,6 +68,61 @@ fn with_bad_inner_mac(msg: &Msg) -> Msg {
         prekey: true,
         bytes: tampered.serialized().to_vec(),
     }
+}
+
+/// The same X25519 public key under other encodings: plus each non-trivial 8-torsion point, and
+/// with bit 255 set. Clamped scalars annihilate the torsion and X25519 ignores bit 255, so every
+/// DH output, and hence the MAC, is unchanged.
+pub(super) fn re_encodings(key: &native::PublicKey) -> Vec<Vec<u8>> {
+    let u = *key.djb_bytes();
+    let point = MontgomeryPoint(u).to_edwards(0).unwrap();
+    let mut high_bit = u;
+    high_bit[31] |= 0x80;
+    EIGHT_TORSION[1..]
+        .iter()
+        .map(|torsion| (point + torsion).to_montgomery().to_bytes())
+        .chain([high_bit])
+        .map(|raw| [&[0x05][..], &raw].concat())
+        .collect()
+}
+
+pub(super) fn with_base_key(msg: &Msg, base_key: Vec<u8>) -> Msg {
+    let mut structure = proto::PreKeyMessageStructure::decode(&msg.bytes[1..]).unwrap();
+    structure.base_key = Some(base_key);
+    let mut bytes = vec![msg.bytes[0]];
+    structure.encode(&mut bytes).unwrap();
+    Msg {
+        prekey: true,
+        bytes,
+    }
+}
+
+fn base_key_of(msg: &Msg) -> native::PublicKey {
+    *PreKeyMessage::try_from(msg.bytes.as_slice())
+        .unwrap()
+        .base_key()
+}
+
+/// Without a one-time pre key nothing is consumed, so only the base key tells a replay apart.
+fn connected_without_one_time_pre_key<B: Party>() -> (Native, B) {
+    let mut alice = Native::generate("alice@example.org", 111);
+    let bob = B::generate("bob@example.org", 222);
+    let b = bob.bundle();
+    let bundle = native::PreKeyBundle {
+        pre_key: None,
+        signed_pre_key_id: b.signed_pre_key_id.into(),
+        signed_pre_key_public: native::PublicKey::deserialize(&b.signed_pre_key).unwrap(),
+        signed_pre_key_signature: b.signature.clone(),
+        identity_key: native::IdentityKey::decode(&b.identity).unwrap(),
+    };
+    native::process_prekey_bundle(
+        &native_addr(&bob.address()),
+        &mut alice.store,
+        &bundle,
+        &mut rng(),
+    )
+    .unwrap();
+    (alice, bob)
 }
 
 /// Alice ends with a current session plus the archived one Bob replaced; returns
@@ -307,4 +364,33 @@ fn encrypting_to_a_no_longer_trusted_identity_fails() {
     let result = native::message_encrypt(b"secret", &native_addr(&bob.address()), &mut alice.store);
     assert!(matches!(result, Err(Error::UntrustedIdentity(_))));
     assert_eq!(alice.store.sessions, sessions);
+}
+
+#[test]
+fn re_encoded_base_key_does_not_replay_a_prekey_message() {
+    let (mut alice, mut bob) = connected_without_one_time_pre_key::<Native>();
+    let first = alice.encrypt(&bob.address(), b"hello");
+    assert_eq!(bob.decrypt(&alice.address(), &first).unwrap(), b"hello");
+    assert_rejected_untouched(&mut bob, &alice.address(), &first);
+
+    for base_key in re_encodings(&base_key_of(&first)) {
+        let replay = with_base_key(&first, base_key);
+        assert_rejected_untouched(&mut bob, &alice.address(), &replay);
+    }
+    assert_eq!(send(&mut bob, &mut alice, b"reply"), b"reply");
+}
+
+/// Proves the probe above sends authentic replays: libsignal v0.20 lacks the check and
+/// decrypts each of them again into a new session.
+#[test]
+fn re_encoded_base_key_replays_a_prekey_message_on_the_oracle() {
+    let (mut alice, mut bob) = connected_without_one_time_pre_key::<Oracle>();
+    let first = alice.encrypt(&bob.address(), b"hello");
+    assert_eq!(bob.decrypt(&alice.address(), &first).unwrap(), b"hello");
+    assert!(bob.decrypt(&alice.address(), &first).is_err());
+
+    for base_key in re_encodings(&base_key_of(&first)) {
+        let replay = with_base_key(&first, base_key);
+        assert_eq!(bob.decrypt(&alice.address(), &replay).unwrap(), b"hello");
+    }
 }

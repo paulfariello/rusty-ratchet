@@ -198,6 +198,11 @@ tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src
   session that decrypted it (the one the MAC covers), and only once it
   decrypted; libsignal saves the identity field of the message before
   decrypting. For a new session both are the same key.
+- The base key of every PreKeyMessage, v3 included, must be canonical (reduced
+  and in the prime order subgroup), checked before the duplicate check;
+  libsignal checks it only for PQXDH messages. Without it a v3 PreKeyMessage
+  replayed with its base key plus a torsion point derives the same keys,
+  passes the MAC and starts a duplicate session (ADR 0018).
 - An undecodable session record is replaced by a session from an incoming
   PreKeyMessage or a new bundle instead of failing them forever, and
   undecodable archived sessions are skipped; both are logged at warn.
@@ -209,8 +214,9 @@ tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src
   Variable-time Edwards verification is on public data only.
 - `previous_counter` is written but not used to pre-skip keys; late messages
   from an old chain rely on the five retained receiver chains, like libsignal.
-- Public keys of small order (including non-canonical encodings) are rejected
-  at parse time, and signatures require a canonical `s`; libsignal does neither.
+- Public keys of small order, off the curve (on the twist) or not canonically
+  encoded (bit 255 set, or u >= 2^255 - 19) are rejected at parse time, and
+  signatures require a canonical `s`; libsignal does none of this (ADR 0018).
 - Interop was tested against libsignal only, not against OMEMO 0.3 clients on a
   live server. libsignal is wire compatible with them, so this is expected to
   hold, but a manual check against at least one of them is still advisable.

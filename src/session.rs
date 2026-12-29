@@ -191,6 +191,12 @@ pub(super) fn process_prekey<S: CryptoStore>(
     store.ensure_trusted(remote_address, their_identity)?;
 
     let base_key = message.base_key();
+    // The PreKeyMessage's base key is outside its MAC and X25519 ignores a torsion component: a
+    // replay with base + T would derive the same keys yet miss the session it duplicates.
+    // libsignal checks it only for PQXDH, after its duplicate check.
+    if !base_key.is_canonical() {
+        return Err(Error::InvalidMessage("non canonical base key"));
+    }
     if record.has_session_state(version, &base_key.serialize()) {
         log::debug!("Pre key message for known session address={remote_address}");
         return Ok(ConsumedPreKeys::default());
@@ -198,7 +204,7 @@ pub(super) fn process_prekey<S: CryptoStore>(
 
     let kem_secret = message
         .kyber()
-        .map(|kyber| decapsulate(store, kyber, base_key))
+        .map(|kyber| decapsulate(store, kyber))
         .transpose()?;
 
     let our_signed_pre_key = store
@@ -251,15 +257,7 @@ pub(super) fn process_prekey<S: CryptoStore>(
     })
 }
 
-fn decapsulate<S: CryptoStore>(
-    store: &S,
-    kyber: &KyberPayload,
-    base_key: &PublicKey,
-) -> Result<kem::SharedSecret> {
-    // libsignal refuses non canonical base keys before any work; so do we, to stay in step.
-    if !base_key.is_canonical() {
-        return Err(Error::InvalidMessage("non canonical base key"));
-    }
+fn decapsulate<S: CryptoStore>(store: &S, kyber: &KyberPayload) -> Result<kem::SharedSecret> {
     store
         .get_kyber_pre_key(kyber.pre_key_id)?
         .key_pair

@@ -402,11 +402,17 @@ impl SessionRecord {
         .encode_to_vec()
     }
 
-    /// Undecodable archived sessions cannot match and are skipped.
+    /// Compares keys, not bytes: an undecodable base key, given or stored, matches nothing, and
+    /// undecodable archived sessions are skipped.
     pub fn has_session_state(&self, version: u32, alice_base_key: &[u8]) -> bool {
+        let Ok(alice_base_key) = PublicKey::deserialize(alice_base_key) else {
+            return false;
+        };
         let matches = |state: &SessionState| {
             state.session_version() == version
-                && bool::from(alice_base_key.ct_eq(state.alice_base_key()))
+                && PublicKey::deserialize(state.alice_base_key()).is_ok_and(|stored| {
+                    bool::from(stored.djb_bytes().ct_eq(alice_base_key.djb_bytes()))
+                })
         };
         self.current_session.as_ref().is_some_and(matches)
             || self

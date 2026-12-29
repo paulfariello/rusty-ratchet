@@ -29,7 +29,7 @@ limits and record rules did not change.
   message.
 - Deliberate differences from libsignal:
   - Only the skipped keys that survive eviction are derived on a forward jump (same stored result).
-  - A distribution whose signing key has small order is rejected.
+  - A distribution whose signing key has small order or is not canonically encoded is rejected.
   - Creating a distribution with an empty stored record makes a new chain instead of failing.
   - An undecodable stored record is replaced when a distribution is processed, like
     `load_session_or_default`; decrypt still fails on it.
