@@ -1240,9 +1240,12 @@ mod endorsements {
                 assert_eq!(&parsed, ours);
             }
 
-            let subset: Vec<usize> = (0..members.len())
+            let mut subset: Vec<usize> = (0..members.len())
                 .filter(|_| rng().random_bool(0.6))
                 .collect();
+            if subset.is_empty() {
+                subset.push(rng().random_range(0..members.len()));
+            }
             let recipients: Vec<_> = subset.iter().map(|&i| members[i]).collect();
             let their_recipients: Vec<_> = subset.iter().map(|&i| their_members[i]).collect();
             let token = GroupSendEndorsement::combine(subset.iter().map(|&i| by_id[i]))
@@ -1284,6 +1287,34 @@ mod endorsements {
                 .verify(their_recipients, their_time(late), &their_key)
                 .is_err());
         }
+    }
+
+    #[test]
+    fn tokens_for_no_recipients_are_refused_where_zkgroup_accepts_them() {
+        let server = ::zkgroup::ServerSecretParams::generate(rng().random());
+        let root = EndorsementRootKeyPair::deserialize(&::zkgroup::serialize(
+            &server.get_endorsement_root_key_pair(),
+        ))
+        .unwrap();
+        let (group, their_group) = random_groups();
+        let now = random_now();
+        let expiration = GroupSendEndorsementsResponse::default_expiration(now);
+        let key = GroupSendDerivedKeyPair::for_expiration(expiration, &root);
+        let their_key =
+            their_groups::GroupSendDerivedKeyPair::for_expiration(their_time(expiration), &server);
+
+        let their_token = their_groups::GroupSendEndorsement::combine([])
+            .to_token(their_group)
+            .into_full_token(their_time(expiration));
+        their_token
+            .verify(vec![], their_time(now), &their_key)
+            .unwrap();
+        let token = GroupSendEndorsement::combine([]).to_full_token(&group, expiration);
+        assert_eq!(token.serialize(), ::zkgroup::serialize(&their_token));
+        assert!(matches!(
+            token.verify(&[], now, &key),
+            Err(crate::zkgroup::Error::Usage(_))
+        ));
     }
 
     #[test]

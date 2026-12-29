@@ -302,12 +302,14 @@ impl GroupSendToken {
     }
 }
 
+const NO_RECIPIENTS: &str = "a group send token needs a recipient";
+
 impl GroupSendFullToken {
     pub fn expiration(&self) -> Timestamp {
         self.expiration
     }
 
-    /// Server side: is this token, at `now`, valid for exactly `recipients`?
+    /// Server side: is this token, at `now`, valid for exactly `recipients` (at least one)?
     pub fn verify(
         &self,
         recipients: &[ServiceId],
@@ -319,6 +321,10 @@ impl GroupSendFullToken {
         }
         if key.expiration != self.expiration {
             return Err(Error::Usage("key pair derived for another expiration"));
+        }
+        // The endorsement of nobody is the identity, whose token anyone can compute.
+        if recipients.is_empty() {
+            return Err(Error::Usage(NO_RECIPIENTS));
         }
         let sum: RistrettoPoint = recipients.iter().map(|r| UidStruct::calc_m1(*r)).sum();
         key.key_pair.verify(&sum, &self.raw_token)
@@ -354,8 +360,12 @@ impl GroupSendEndorsements {
         self.members.iter()
     }
 
-    /// The combined endorsement for a send to `recipients`, each listed once and all members.
+    /// The combined endorsement for a send to `recipients`: at least one, each listed once, all
+    /// members.
     pub fn combined_for(&self, recipients: &[ServiceId]) -> Result<GroupSendEndorsement> {
+        if recipients.is_empty() {
+            return Err(Error::Usage(NO_RECIPIENTS));
+        }
         let mut seen = std::collections::HashSet::with_capacity(recipients.len());
         let endorsements = recipients
             .iter()
@@ -593,6 +603,34 @@ mod tests {
             .receive_with_service_ids(&s.members, NOW, &s.group, s.root.public_key())
             .unwrap();
         assert!(GroupSendEndorsementsResponse::issue(&[], &s.key, [0; 32]).is_err());
+    }
+
+    #[test]
+    fn tokens_for_no_recipients_are_refused() {
+        let s = setup(2);
+        let endorsements = s
+            .response
+            .receive(&s.members, NOW, &s.group, s.root.public_key())
+            .unwrap();
+        assert!(matches!(
+            endorsements.combined_for(&[]),
+            Err(Error::Usage(_))
+        ));
+        assert!(matches!(
+            endorsements.full_token_for(&[], &s.group),
+            Err(Error::Usage(_))
+        ));
+        let one = *endorsements.member(&s.members[0]).unwrap();
+        for nobody in [
+            GroupSendEndorsement::combine([]),
+            GroupSendEndorsement::combine([one]).remove(&one),
+        ] {
+            let token = nobody.to_full_token(&s.group, expiration());
+            assert!(matches!(
+                token.verify(&[], NOW, &s.key),
+                Err(Error::Usage(_))
+            ));
+        }
     }
 
     #[test]
