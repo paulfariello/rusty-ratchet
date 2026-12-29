@@ -51,6 +51,58 @@ its own failures with `Error::store(err)`, which accepts any `std::error::Error 
 unchanged, so an undecodable record raised under the store is still recognised. Callers using
 anyhow downcast to `rusty_ratchet::Error` first (ADR 0002).
 
+## Security
+
+The warning above stands: what follows is what the code does and its tests check, not the result
+of an audit.
+
+Stricter than libsignal:
+
+- Public keys: small-order points, points on the twist and non-canonical encodings (bit 255 set,
+  or u ≥ 2^255 − 19) are refused when parsed, and the base key of every pre key message, v3
+  included, must also be free of torsion, so a re-encoded replay cannot start a duplicate session
+  (ADR 0018). XEdDSA signatures need a canonical `s`; all-zero agreements are refused.
+- Unauthenticated work: a session record keeps at most 3 archived sessions, as current libsignal,
+  and trims older records when they are loaded (ADR 0011). An archived session walks at most
+  2 000 counters ahead (2 001 SPQR steps) before its MAC is checked, the current one 25 000 as
+  in libsignal: a forged v4 message still costs up to about 62 000 hash derivations, and a late
+  message more than 2 000 ahead on an archived session is refused (ADR 0020). Skipped keys are
+  derived only after the MAC verified.
+- Unacknowledged sessions: `message_encrypt_at` refuses a session the peer left unanswered for
+  more than 30 days; the other encrypt functions never expire one (ADR 0019).
+- Sealed sender: the `*_with_policy` calls follow a `ProtocolPolicy` and bind v4 addresses; the
+  sender is readable only from the `ValidatedSenderCertificate` that validation returns, and
+  `LocalAddress::is_sender` refuses the device's own envelopes (ADR 0021). A certificate's sender
+  must be an ACI and is read in lowercase; one naming two senders or two signers is refused;
+  `Debug` prints no plaintext, group id or sender account (ADR 0024).
+- `SessionState` setters are crate-private and `promote_old_session` refuses a bad index
+  (ADR 0022).
+- zkgroup: secret values are wiped on drop, not `Copy` and redacted by `Debug` (ADR 0008, 0023);
+  a presentation with two different unverified keys for one domain, and a group send token for no
+  recipients, are `Error::Usage` (ADR 0017).
+
+Kept as in libsignal, which a caller must know:
+
+- The registration id of a pre key message is outside its MAC and stored with the session: a
+  server can choose it. Use it only to address the server, never to identify a device (ADR 0026).
+- A v3 pre key message that used no one-time pre key is decrypted again, into a new session,
+  once its session has left the record (deleted, or more than 3 sessions later). v4 refuses it
+  only if the store's `mark_kyber_pre_key_used` refuses a repeated last resort triple, as its
+  contract requires (ADR 0007, 0011, 0026).
+- `DuplicateMessage` is decided before any MAC (the key is gone) and stops the search of archived
+  sessions; it does not show that the peer sent anything (ADR 0026).
+- The `addresses` binding of v4 pre key messages applies only when the caller passes its own
+  address (`*_with_local_address`, `message_encrypt_at`, the sealed sender `*_with_policy`
+  calls); the other calls bind and check nothing, and a message without it is accepted
+  (ADR 0011). Sealed sender does not compare the certificate's key with the session's
+  identity (ADR 0021).
+- Keys in session, pre key and sender key records are plain bytes, not wiped, and so are the
+  serialized records (`docs/omemo-crypto.md`); zkgroup's wipe does not cover arithmetic
+  temporaries (ADR 0008).
+- Message backups: plaintext before the last chunk is released before the second MAC pass ends,
+  so any error means discarding everything read (ADR 0015); `seal` needs a fresh random IV per
+  archive (ADR 0022).
+
 ## Testing
 
 ```sh
