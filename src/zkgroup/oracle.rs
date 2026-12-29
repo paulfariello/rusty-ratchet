@@ -951,6 +951,65 @@ mod credential_flows {
         }
     }
 
+    /// zkcredential accepts the second key and proves with the first, so its verifier rejects
+    /// the caller's ciphertext; we refuse before proving.
+    #[test]
+    fn one_domain_with_two_unverified_keys_is_refused_where_zkcredential_fails_later() {
+        let server_randomness: [u8; 32] = rng().random();
+        let ours = CredentialKeyPair::<StandardMode>::generate(server_randomness);
+        let their_server = theirs::credentials::CredentialKeyPair::<
+            theirs::credentials::StandardMode,
+        >::generate(server_randomness);
+        let pairs = [
+            [random_point(), random_point()],
+            [random_point(), random_point()],
+        ];
+        let issue_randomness: [u8; 32] = rng().random();
+        let credential = IssuanceStatement::new(b"oracle", b"")
+            .hidden(&pairs[0])
+            .hidden(&pairs[1])
+            .receive(
+                ours.public_key(),
+                IssuanceStatement::new(b"oracle", b"")
+                    .hidden(&pairs[0])
+                    .hidden(&pairs[1])
+                    .issue(&ours, issue_randomness)
+                    .unwrap(),
+            )
+            .unwrap();
+        let their_credential: theirs::credentials::Credential = convert!(&credential);
+        let (first, second) = (Keys::random(), Keys::random());
+        let (key, their_key) = &first.oracle;
+        let (other, their_other) = &second.oracle;
+        let present_randomness: [u8; 32] = rng().random();
+
+        let their_proof = theirs::presentation::PresentationProofBuilder::new(b"oracle")
+            .add_attribute_without_verified_key(&pairs[0], their_key)
+            .add_attribute_without_verified_key(&pairs[1], their_other)
+            .present::<theirs::credentials::StandardMode>(
+                their_server.public_key(),
+                &their_credential,
+                present_randomness,
+            );
+        let verdict = theirs::presentation::PresentationProofVerifier::new(b"oracle")
+            .add_attribute_without_verified_key(
+                key.encrypt_points::<()>(&pairs[0]).get(),
+                id_of(their_key),
+            )
+            .add_attribute_without_verified_key(
+                other.encrypt_points::<()>(&pairs[1]).get(),
+                id_of(their_other),
+            )
+            .verify(&their_server, &their_proof);
+        assert!(verdict.is_err());
+
+        let proof = PresentationProver::new(b"")
+            .encrypted_with_unverified_key(&pairs[0], key)
+            .encrypted_with_unverified_key(&pairs[1], other)
+            .prove::<StandardMode>(ours.public_key(), &credential, present_randomness);
+        assert!(matches!(proof, Err(crate::zkgroup::Error::Usage(_))));
+    }
+
     #[test]
     fn random_shapes_match_zkcredential() {
         for _ in 0..12 {
