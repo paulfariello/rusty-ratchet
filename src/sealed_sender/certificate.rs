@@ -282,6 +282,7 @@ impl SenderCertificate {
         })
     }
 
+    /// A certificate is still valid during the millisecond it expires, as with [`Self::validated`].
     #[deprecated(
         since = "0.1.1",
         note = "use `validated`, which returns the sender fields once they are vouched for"

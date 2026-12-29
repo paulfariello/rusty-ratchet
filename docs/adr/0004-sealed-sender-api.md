@@ -30,7 +30,9 @@ PQXDH (v4) sessions, which this crate does not have yet.
   recipient identity from the session record; `sealed_sender_decrypt` opens the envelope, validates
   the certificate, refuses this device's own envelopes, then decrypts the session message. A
   rejected envelope never reaches the store. Sender key and plaintext contents are left to the
-  caller (`sealed_sender_decrypt_to_usmc` plus `SenderCertificate::validate`).
+  caller (`sealed_sender_decrypt_to_usmc` plus `SenderCertificate::validate`, since ADR 0021
+  `validated`, which alone exposes the sender; ADR 0021 also adds policy variants of both
+  conveniences).
 - **Wire choices follow current Signal clients.** v2 is sent in the ServiceId format (`0x23`); the
   UUID format (`0x22`) is still parsed. Received v2 messages are `0x22`. Major version 0 is
   accepted as v1, as Signal clients do. `SealedSenderV2SentMessage` parses and fans out sent
@@ -46,4 +48,5 @@ PQXDH (v4) sessions, which this crate does not have yet.
   configuration.
 - Full-flow interop with recent libsignal waits for v4 sessions (PQXDH); once they exist, add a
   recent-oracle full-flow test and, if bundles then carry registration ids, a store-based v2 helper.
+  ADR 0021 added the full-flow tests over v4 sessions; the v2 helper is still not done.
 - Two libsignal versions compile in tests, which costs build time only.

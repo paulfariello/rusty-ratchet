@@ -158,6 +158,7 @@ pub struct SealedSenderDecryptionResult {
 /// What [`sealed_sender_decrypt_with_policy`] opened: the validated sender and the session
 /// message's plaintext with the pre keys it consumed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct SealedSenderDecrypted {
     pub sender: ValidatedSenderCertificate,
     pub content_hint: ContentHint,

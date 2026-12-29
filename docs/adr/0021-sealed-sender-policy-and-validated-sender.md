@@ -41,6 +41,8 @@ breaks callers; deprecation does not, and still warns every caller of the old pa
 - 0.1.x compatible: a release is 0.1.1. Callers of the deprecated items get warnings (errors
   under `-D warnings`) until they move to `validated`; 0.2.0 removes the deprecated getters and
   `validate`.
+- `SenderCertificate`'s derived `Debug` still prints the unvalidated sender fields; it goes with
+  the deprecated getters in 0.2.0.
 - Full sealed sender flows over v4 sessions are now checked against recent libsignal in v1 and
   v2 envelopes, and v3 messages in envelopes recent libsignal seals, which closes ADR 0004's
   pending recent-oracle full-flow test.
