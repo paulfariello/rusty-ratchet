@@ -9,6 +9,8 @@ use super::sho::{ShoApi, ShoHmacSha256, ShoSha256};
 
 const ROUNDS: usize = 32;
 
+mod hostile;
+
 fn random_bytes(len: usize) -> Vec<u8> {
     let mut rng = rng();
     (0..len).map(|_| rng.random::<u8>()).collect()

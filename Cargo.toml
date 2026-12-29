@@ -18,6 +18,7 @@ exclude = [
     "/src/fixtures/",
     "/src/spqr/tests.rs",
     "/src/zkgroup/oracle.rs",
+    "/src/zkgroup/oracle/",
     "/src/zkgroup/test_util.rs",
     "/src/interop/message_backup.rs",
     "/docs/adr/",

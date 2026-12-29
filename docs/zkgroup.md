@@ -76,6 +76,11 @@ test servers.
   Server secret params, auth credentials (with and without a PNI) and expiring profile key
   credentials are compared at every step: identical request, response, credential and
   presentation bytes, and each side's server verifies the other side's presentation.
+- `src/zkgroup/oracle/hostile.rs` feeds both implementations hostile values that still parse,
+  and asserts both verdicts: ciphertexts and endorsements with the identity point,
+  presentations with altered redemption or expiration times and times just outside their
+  windows, presentations with swapped ciphertexts or ciphertexts borrowed from another account
+  or group, and empty endorsement sets (refused here, a panic in libsignal).
 
 ```sh
 cargo test --features zkgroup
