@@ -29,7 +29,7 @@ exclude = [
 
 [features]
 default = []
-zkgroup = ["dep:aes-gcm-siv", "dep:sha1", "curve25519-dalek/lizard"]
+zkgroup = ["dep:aes-gcm-siv", "dep:sha1", "curve25519-dalek/lizard", "hmac/zeroize", "sha2/zeroize"]
 sealed-sender = ["dep:aes-gcm-siv", "dep:ctr"]
 sender-keys = []
 message-backup = ["aes/zeroize", "cbc/zeroize", "hmac/zeroize", "sha2/zeroize"]

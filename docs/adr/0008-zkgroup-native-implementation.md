@@ -43,9 +43,19 @@ every type must reproduce that layout exactly.
   similarity to libsignal v0.109.3 (comments and tests removed) is now about 0.3 to 0.45 per
   zkcredential file, the longest shared runs being protocol constants (statement equations,
   labels).
-- Secret material (`GroupMasterKey`, the blob key, `ProfileKey`, encryption and credential
-  private keys, poksho secrets and nonces) is zeroized on drop and compared in constant time,
-  so those types are `Clone` but not `Copy`.
+- Secret material is wiped on drop, never printed by `Debug`, and `Clone` but not `Copy`, so
+  no implicit copy escapes the wipe: `GroupMasterKey`, the blob key, `ProfileKey`, encryption and
+  credential private keys, the profile key attribute `ProfileKeyStruct`, the nonce `j3` of
+  `CommitmentWithSecretNonce` (with the public commitment it gives the profile key away), the
+  credential MACs `Credential` and `LegacyCredential` (bearer secrets, so the credentials and
+  issuance responses holding them too), the request context, poksho's `ScalarArgs` and nonces,
+  and the chaining value of every SHO. The `zkgroup` feature enables `hmac/zeroize` and
+  `sha2/zeroize`, so the HMAC and SHA-256 states that absorbed secrets are wiped as well
+  (ADR 0023). Master keys, profile keys and private keys compare in constant time.
+- That guarantee covers the value's own storage when it is dropped. It does not cover the
+  `Scalar` and point copies that arithmetic leaves in temporaries and on the stack (both types
+  are `Copy`), entries a `HashMap` leaves behind when it grows, bytes a caller takes out with
+  `serialize`, or memory the allocator or the OS copied before the drop.
 - The oracle is libsignal `v0.109.3` (`zkgroup`, `zkcredential`, `poksho`, `libsignal-core`) as
   git dev-dependencies, next to the existing v0.20 `libsignal-protocol` oracle. Tests compare
   bytes with published libsignal vectors and with randomised oracle runs.

@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::sho::{sho, ShoApi, ShoExt};
 use super::wire::{wire_struct, Reader, Wire};
@@ -86,7 +86,7 @@ wire_struct!(LegacyCredentialPublicKey { C_W, I });
 
 /// A MAC over a credential's attributes.
 #[allow(non_snake_case)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LegacyCredential {
     pub t: Scalar,
     pub U: RistrettoPoint,
@@ -94,6 +94,28 @@ pub struct LegacyCredential {
 }
 
 wire_struct!(LegacyCredential { t, U, V });
+
+impl Zeroize for LegacyCredential {
+    fn zeroize(&mut self) {
+        self.t.zeroize();
+        self.U.zeroize();
+        self.V.zeroize();
+    }
+}
+
+impl Drop for LegacyCredential {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for LegacyCredential {}
+
+impl std::fmt::Debug for LegacyCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LegacyCredential").finish_non_exhaustive()
+    }
+}
 
 /// `N` coefficients are stored; only the first `attrs` given at generation enter `I`, which
 /// lets the retired kinds keep their historical sizes.
@@ -193,8 +215,34 @@ impl<const N: usize> Wire for LegacyCredentialKeyPair<N> {
 
 #[cfg(test)]
 mod tests {
+    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
+    use curve25519_dalek::traits::Identity;
+
     use super::*;
-    use crate::zkgroup::test_util::unhex;
+    use crate::zkgroup::test_util::{assert_zeroize_on_drop, unhex};
+
+    fn mac() -> LegacyCredential {
+        LegacyCredential {
+            t: Scalar::from(7u8),
+            U: Scalar::from(11u8) * RISTRETTO_BASEPOINT_POINT,
+            V: Scalar::from(13u8) * RISTRETTO_BASEPOINT_POINT,
+        }
+    }
+
+    #[test]
+    fn debug_prints_no_mac() {
+        assert_eq!(format!("{:?}", mac()), "LegacyCredential { .. }");
+    }
+
+    #[test]
+    fn zeroize_wipes_the_mac() {
+        let mut mac = mac();
+        mac.zeroize();
+        assert_eq!(mac.t, Scalar::ZERO);
+        assert_eq!(mac.U, RistrettoPoint::identity());
+        assert_eq!(mac.V, RistrettoPoint::identity());
+        assert_zeroize_on_drop::<LegacyCredential>();
+    }
     use crate::zkgroup::wire::{deserialize, serialize};
 
     #[test]

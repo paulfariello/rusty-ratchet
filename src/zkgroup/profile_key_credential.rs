@@ -464,7 +464,7 @@ impl ServerPublicParams {
         let mut sho = sho(CONTEXT_LABEL, &randomness);
         let uuid = aci.uuid_bytes();
         let attribute = ProfileKeyStruct::new(profile_key.bytes, uuid);
-        let commitment = CommitmentWithSecretNonce::new(attribute, uuid);
+        let commitment = CommitmentWithSecretNonce::new(&attribute, uuid);
 
         let y = sho.get_scalar();
         let key_pair = BlindingKeyPair {

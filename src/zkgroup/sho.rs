@@ -5,6 +5,7 @@ use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
 
 const BLOCK_LEN: usize = 64;
 const HASH_LEN: usize = 32;
@@ -60,6 +61,14 @@ impl<T: ShoApi + ?Sized> ShoExt for T {}
 pub struct ShoSha256 {
     absorbing: Option<Sha256>,
     cv: [u8; HASH_LEN],
+}
+
+/// The chaining value of a SHO that absorbed secrets (poksho's nonce derivation) yields
+/// everything squeezed from it afterwards.
+impl Drop for ShoSha256 {
+    fn drop(&mut self) {
+        self.cv.zeroize();
+    }
 }
 
 impl ShoApi for ShoSha256 {
@@ -120,6 +129,14 @@ pub struct ShoHmacSha256 {
 impl ShoHmacSha256 {
     fn keyed(key: &[u8; HASH_LEN]) -> Hmac<Sha256> {
         Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts 256-bit keys")
+    }
+}
+
+/// The chaining value of a SHO that absorbed secrets (poksho's nonce derivation) yields
+/// everything squeezed from it afterwards.
+impl Drop for ShoHmacSha256 {
+    fn drop(&mut self) {
+        self.cv.zeroize();
     }
 }
 

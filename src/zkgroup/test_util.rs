@@ -22,3 +22,6 @@ pub fn test_array_32(offset: u8) -> [u8; 32] {
 pub fn tohex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+
+/// Drop wipes the secrets `Zeroize` wipes; memory after a drop cannot be read without unsafe code.
+pub fn assert_zeroize_on_drop<T: zeroize::Zeroize + zeroize::ZeroizeOnDrop>() {}

@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use curve25519_dalek::ristretto::RistrettoPoint;
 use subtle::{ConditionallySelectable, ConstantTimeEq, CtOption};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::error::{Error, Result};
 use super::sho::{sho, ShoApi, ShoExt, ShoHmacSha256};
@@ -14,11 +15,42 @@ pub const PROFILE_KEY_LEN: usize = 32;
 /// `M3` binds the key to the owner's UUID; `M4` single-Elligator-encodes the key (minus three
 /// bits) so decryption can invert it.
 #[allow(non_snake_case)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct ProfileKeyStruct {
     pub(crate) bytes: [u8; PROFILE_KEY_LEN],
     pub(crate) M3: RistrettoPoint,
     pub(crate) M4: RistrettoPoint,
+}
+
+impl Zeroize for ProfileKeyStruct {
+    fn zeroize(&mut self) {
+        self.bytes.zeroize();
+        self.M3.zeroize();
+        self.M4.zeroize();
+    }
+}
+
+impl Drop for ProfileKeyStruct {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for ProfileKeyStruct {}
+
+impl PartialEq for ProfileKeyStruct {
+    fn eq(&self, other: &Self) -> bool {
+        (self.bytes.ct_eq(&other.bytes) & self.M3.ct_eq(&other.M3) & self.M4.ct_eq(&other.M4))
+            .into()
+    }
+}
+
+impl Eq for ProfileKeyStruct {}
+
+impl std::fmt::Debug for ProfileKeyStruct {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProfileKeyStruct").finish_non_exhaustive()
+    }
 }
 
 impl ProfileKeyStruct {
@@ -121,6 +153,7 @@ fn decrypt_from_candidates(
 
 #[cfg(test)]
 mod tests {
+    use curve25519_dalek::traits::Identity;
     use subtle::Choice;
 
     use super::*;
@@ -182,6 +215,22 @@ mod tests {
                 Ok(key)
             );
         }
+    }
+
+    #[test]
+    fn debug_prints_no_key_material() {
+        let key = ProfileKeyStruct::new(test_array_32(100), test_array_16(100));
+        assert_eq!(format!("{key:?}"), "ProfileKeyStruct { .. }");
+    }
+
+    #[test]
+    fn zeroize_wipes_the_key_and_its_points() {
+        let mut key = ProfileKeyStruct::new(test_array_32(100), test_array_16(100));
+        key.zeroize();
+        assert_eq!(key.bytes, [0; PROFILE_KEY_LEN]);
+        assert_eq!(key.M3, RistrettoPoint::identity());
+        assert_eq!(key.M4, RistrettoPoint::identity());
+        crate::zkgroup::test_util::assert_zeroize_on_drop::<ProfileKeyStruct>();
     }
 
     #[test]
