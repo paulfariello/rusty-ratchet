@@ -1,3 +1,5 @@
+use std::time::SystemTime;
+
 use rand::{CryptoRng, Rng};
 
 use super::address::{KyberPreKeyId, PreKeyId, ProtocolAddress, SignedPreKeyId};
@@ -22,11 +24,25 @@ struct Initiation<'a> {
     remote_registration_id: u32,
 }
 
-/// Starts a v3 session over X3DH, as OMEMO 0.3 does.
+/// Starts a v3 session over X3DH, as OMEMO 0.3 does. The session is created now, by the
+/// system clock: see [`process_prekey_bundle_at`].
 pub fn process_prekey_bundle<S: CryptoStore, R: CryptoRng + Rng>(
     remote_address: &ProtocolAddress,
     store: &mut S,
     bundle: &PreKeyBundle,
+    csprng: &mut R,
+) -> Result<()> {
+    process_prekey_bundle_at(remote_address, store, bundle, SystemTime::now(), csprng)
+}
+
+/// Starts a v3 session created at `now`, which
+/// [`message_encrypt_at`](crate::message_encrypt_at) expires 30 days later if the peer
+/// never answered.
+pub fn process_prekey_bundle_at<S: CryptoStore, R: CryptoRng + Rng>(
+    remote_address: &ProtocolAddress,
+    store: &mut S,
+    bundle: &PreKeyBundle,
+    now: SystemTime,
     csprng: &mut R,
 ) -> Result<()> {
     initiate(
@@ -42,15 +58,30 @@ pub fn process_prekey_bundle<S: CryptoStore, R: CryptoRng + Rng>(
             // libsignal v0.20 leaves the initiator's remote registration id unset
             remote_registration_id: 0,
         },
+        now,
         csprng,
     )
 }
 
-/// Starts a v4 session over PQXDH.
+/// Starts a v4 session over PQXDH. The session is created now, by the system clock: see
+/// [`process_pq_prekey_bundle_at`].
 pub fn process_pq_prekey_bundle<S: CryptoStore, R: CryptoRng + Rng>(
     remote_address: &ProtocolAddress,
     store: &mut S,
     bundle: &PqPreKeyBundle,
+    csprng: &mut R,
+) -> Result<()> {
+    process_pq_prekey_bundle_at(remote_address, store, bundle, SystemTime::now(), csprng)
+}
+
+/// Starts a v4 session created at `now`, which
+/// [`message_encrypt_at`](crate::message_encrypt_at) expires 30 days later if the peer
+/// never answered.
+pub fn process_pq_prekey_bundle_at<S: CryptoStore, R: CryptoRng + Rng>(
+    remote_address: &ProtocolAddress,
+    store: &mut S,
+    bundle: &PqPreKeyBundle,
+    now: SystemTime,
     csprng: &mut R,
 ) -> Result<()> {
     initiate(
@@ -69,6 +100,7 @@ pub fn process_pq_prekey_bundle<S: CryptoStore, R: CryptoRng + Rng>(
             identity_key: &bundle.identity_key,
             remote_registration_id: bundle.registration_id,
         },
+        now,
         csprng,
     )
 }
@@ -77,6 +109,7 @@ fn initiate<S: CryptoStore, R: CryptoRng + Rng>(
     remote_address: &ProtocolAddress,
     store: &mut S,
     bundle: Initiation<'_>,
+    now: SystemTime,
     csprng: &mut R,
 ) -> Result<()> {
     let their_identity = bundle.identity_key;
@@ -146,10 +179,11 @@ fn initiate<S: CryptoStore, R: CryptoRng + Rng>(
     );
     state.add_receiver_chain(their_signed_pre_key, &chain_key);
     state.set_sender_chain(&sending_ratchet_key, &sending_chain_key);
-    state.set_unacknowledged_pre_key_message(
+    state.set_unacknowledged_pre_key_message_at(
         bundle.pre_key.map(|(id, _)| id),
         bundle.signed_pre_key_id,
         &our_base_key.public_key,
+        now,
     );
     if let Some((id, _, ciphertext)) = &encapsulated {
         state.set_unacknowledged_kyber_pre_key(*id, ciphertext);

@@ -19,7 +19,9 @@ Implemented today:
 - Signal message v3 and v4 (`SignalMessage` and `PreKeySignalMessage`), chosen per caller by a
   `ProtocolPolicy`: `V3Only` (v3-only callers, the plain `message_encrypt`/`message_decrypt`) or
   `PqRequired` (the `*_with_policy` calls, ADR 0007); the `*_with_local_address` calls also
-  bind and check the `addresses` field of v4 pre key messages (ADR 0011)
+  bind and check the `addresses` field of v4 pre key messages (ADR 0011); `message_encrypt_at`
+  takes a clock and refuses, as libsignal does, a session the peer left unanswered for more
+  than 30 days; the `process_*_at` initiators take the creation time it counts from (ADR 0019)
 - Retry requests: `DecryptionErrorMessage` and `PlaintextContent` (ADR 0012)
 - Safety numbers: numeric fingerprints (60-digit display and scannable protobuf), ACI based as
   current Signal clients compute them

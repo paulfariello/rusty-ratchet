@@ -35,4 +35,4 @@ any new required field or method breaks it.
 - The policy is not persisted: the caller passes the same one every time. A PQXDH caller that
   somehow holds a v3 session can neither send nor receive on it.
 - Not done yet: libsignal's 30-day expiry of unacknowledged sessions (needs a timestamp in the
-  pending pre key and a clock in `message_encrypt_with_policy`).
+  pending pre key and a clock in `message_encrypt_with_policy`). Done since in ADR 0019.

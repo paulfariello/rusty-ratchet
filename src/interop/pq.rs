@@ -208,26 +208,13 @@ impl PqParty for PqNative {
     }
 
     fn start_session(&mut self, remote: &Address, b: &PqBundle) -> std::result::Result<(), String> {
-        let e = |e: Error| e.to_string();
-        let public_key = |bytes: &[u8]| native::PublicKey::deserialize(bytes).map_err(e);
-        let bundle = native::PqPreKeyBundle {
-            registration_id: b.registration_id,
-            pre_key: b
-                .pre_key
-                .as_ref()
-                .map(|(id, key)| Ok::<_, String>(((*id).into(), public_key(key)?)))
-                .transpose()?,
-            signed_pre_key_id: SIGNED_PRE_KEY.into(),
-            signed_pre_key_public: public_key(&b.signed_pre_key)?,
-            signed_pre_key_signature: b.signed_pre_key_signature.clone(),
-            kyber_pre_key_id: b.kyber_pre_key_id.into(),
-            kyber_pre_key_public: native::kem::PublicKey::deserialize(&b.kyber_pre_key)
-                .map_err(e)?,
-            kyber_pre_key_signature: b.kyber_pre_key_signature.clone(),
-            identity_key: native::IdentityKey::decode(&b.identity).map_err(e)?,
-        };
-        native::process_pq_prekey_bundle(&native_addr(remote), &mut self.store, &bundle, &mut rng())
-            .map_err(e)
+        native::process_pq_prekey_bundle(
+            &native_addr(remote),
+            &mut self.store,
+            &native_bundle(b)?,
+            &mut rng(),
+        )
+        .map_err(|e| e.to_string())
     }
 
     fn identity_pair(&self) -> Vec<u8> {
@@ -259,6 +246,51 @@ impl PqParty for PqNative {
             store,
         }
     }
+}
+
+pub(super) fn native_bundle(b: &PqBundle) -> std::result::Result<native::PqPreKeyBundle, String> {
+    let e = |e: Error| e.to_string();
+    let public_key = |bytes: &[u8]| native::PublicKey::deserialize(bytes).map_err(e);
+    Ok(native::PqPreKeyBundle {
+        registration_id: b.registration_id,
+        pre_key: b
+            .pre_key
+            .as_ref()
+            .map(|(id, key)| Ok::<_, String>(((*id).into(), public_key(key)?)))
+            .transpose()?,
+        signed_pre_key_id: SIGNED_PRE_KEY.into(),
+        signed_pre_key_public: public_key(&b.signed_pre_key)?,
+        signed_pre_key_signature: b.signed_pre_key_signature.clone(),
+        kyber_pre_key_id: b.kyber_pre_key_id.into(),
+        kyber_pre_key_public: native::kem::PublicKey::deserialize(&b.kyber_pre_key).map_err(e)?,
+        kyber_pre_key_signature: b.kyber_pre_key_signature.clone(),
+        identity_key: native::IdentityKey::decode(&b.identity).map_err(e)?,
+    })
+}
+
+pub(super) fn oracle_bundle(
+    remote: &Address,
+    b: &PqBundle,
+) -> std::result::Result<pq_oracle::PreKeyBundle, String> {
+    let e = |e: pq_oracle::SignalProtocolError| e.to_string();
+    let public_key =
+        |bytes: &[u8]| pq_oracle::PublicKey::deserialize(bytes).map_err(|e| e.to_string());
+    pq_oracle::PreKeyBundle::new(
+        b.registration_id,
+        pq_oracle_addr(remote).device_id(),
+        b.pre_key
+            .as_ref()
+            .map(|(id, key)| Ok::<_, String>(((*id).into(), public_key(key)?)))
+            .transpose()?,
+        SIGNED_PRE_KEY.into(),
+        public_key(&b.signed_pre_key)?,
+        b.signed_pre_key_signature.clone(),
+        b.kyber_pre_key_id.into(),
+        pq_oracle::kem::PublicKey::deserialize(&b.kyber_pre_key).map_err(e)?,
+        b.kyber_pre_key_signature.clone(),
+        pq_oracle::IdentityKey::decode(&b.identity).map_err(e)?,
+    )
+    .map_err(e)
 }
 
 pub(super) struct PqOracle {
@@ -397,7 +429,7 @@ impl PqOracle {
     }
 }
 
-fn pq_oracle_addr(remote: &Address) -> pq_oracle::ProtocolAddress {
+pub(super) fn pq_oracle_addr(remote: &Address) -> pq_oracle::ProtocolAddress {
     let device = u8::try_from(remote.1).expect("device ids fit libsignal's range");
     pq_oracle::ProtocolAddress::new(
         remote.0.to_string(),
@@ -571,30 +603,12 @@ impl PqParty for PqOracle {
 
     fn start_session(&mut self, remote: &Address, b: &PqBundle) -> std::result::Result<(), String> {
         let e = |e: pq_oracle::SignalProtocolError| e.to_string();
-        let public_key =
-            |bytes: &[u8]| pq_oracle::PublicKey::deserialize(bytes).map_err(|e| e.to_string());
-        let bundle = pq_oracle::PreKeyBundle::new(
-            b.registration_id,
-            pq_oracle_addr(remote).device_id(),
-            b.pre_key
-                .as_ref()
-                .map(|(id, key)| Ok::<_, String>(((*id).into(), public_key(key)?)))
-                .transpose()?,
-            SIGNED_PRE_KEY.into(),
-            public_key(&b.signed_pre_key)?,
-            b.signed_pre_key_signature.clone(),
-            b.kyber_pre_key_id.into(),
-            pq_oracle::kem::PublicKey::deserialize(&b.kyber_pre_key).map_err(e)?,
-            b.kyber_pre_key_signature.clone(),
-            pq_oracle::IdentityKey::decode(&b.identity).map_err(e)?,
-        )
-        .map_err(e)?;
         block_on(pq_oracle::process_prekey_bundle(
             &pq_oracle_addr(remote),
             &pq_oracle_addr(&self.address()),
             &mut self.store.session_store,
             &mut self.store.identity_store,
-            &bundle,
+            &oracle_bundle(remote, b)?,
             SystemTime::now(),
             &mut pq_oracle_rng(),
         ))

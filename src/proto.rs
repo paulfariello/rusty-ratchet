@@ -85,6 +85,9 @@ pub struct PendingPreKey {
     pub signed_pre_key_id: i32,
     #[prost(bytes = "vec", tag = "2")]
     pub base_key: Vec<u8>,
+    /// Seconds since the epoch when the session was created.
+    #[prost(uint64, tag = "4")]
+    pub timestamp: u64,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

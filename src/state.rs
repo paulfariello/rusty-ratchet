@@ -1,4 +1,5 @@
 use std::convert::TryInto;
+use std::time::{Duration, SystemTime};
 
 use prost::Message;
 use rand::{CryptoRng, Rng};
@@ -79,6 +80,8 @@ pub struct UnacknowledgedPreKeyMessageItems {
     pub signed_pre_key_id: SignedPreKeyId,
     pub base_key: PublicKey,
     pub kyber: Option<(KyberPreKeyId, Box<[u8]>)>,
+    /// Since the epoch, whole seconds as the record keeps it.
+    pub created: Duration,
 }
 
 #[derive(Clone)]
@@ -323,16 +326,21 @@ impl SessionState {
         self.session.pq_ratchet_state = state;
     }
 
-    pub(crate) fn set_unacknowledged_pre_key_message(
+    pub(crate) fn set_unacknowledged_pre_key_message_at(
         &mut self,
         pre_key_id: Option<PreKeyId>,
         signed_pre_key_id: SignedPreKeyId,
         base_key: &PublicKey,
+        created: SystemTime,
     ) {
         self.session.pending_pre_key = Some(proto::PendingPreKey {
             pre_key_id: pre_key_id.map(u32::from),
             signed_pre_key_id: u32::from(signed_pre_key_id) as i32,
             base_key: base_key.serialize().to_vec(),
+            timestamp: created
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
         });
     }
 
@@ -352,6 +360,7 @@ impl SessionState {
                         .pending_kyber_pre_key
                         .as_ref()
                         .map(|kyber| (kyber.pre_key_id.into(), kyber.ciphertext.clone().into())),
+                    created: Duration::from_secs(pending.timestamp),
                 })
             })
             .transpose()
@@ -762,7 +771,8 @@ mod tests {
 /// let mut record = rusty_ratchet::SessionRecord::default();
 /// let state = record.session_state_mut().unwrap();
 /// let key = state.sender_ratchet_key().unwrap();
-/// state.set_unacknowledged_pre_key_message(None, rusty_ratchet::SignedPreKeyId::from(1), &key);
+/// let id = rusty_ratchet::SignedPreKeyId::from(1);
+/// state.set_unacknowledged_pre_key_message_at(None, id, &key, std::time::SystemTime::now());
 /// ```
 /// ```compile_fail,E0624
 /// let mut record = rusty_ratchet::SessionRecord::default();
