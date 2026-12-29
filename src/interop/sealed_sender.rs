@@ -810,7 +810,19 @@ mod pq_full_flow {
         party: &mut PqOracle,
         sealed: &[u8],
     ) -> recent::SealedSenderDecryptionResult {
-        let (uuid, device) = party.address();
+        let device = party.address().1;
+        oracle_open_as(authority, party, sealed, device).unwrap()
+    }
+
+    /// Opens as if the oracle were `device` of its account.
+    fn oracle_open_as(
+        authority: &Authority,
+        party: &mut PqOracle,
+        sealed: &[u8],
+        device: u32,
+    ) -> std::result::Result<recent::SealedSenderDecryptionResult, recent::SignalProtocolError>
+    {
+        let uuid = party.address().0;
         let store = &mut party.store;
         block_on(recent::sealed_sender_decrypt(
             sealed,
@@ -825,7 +837,6 @@ mod pq_full_flow {
             &store.signed_pre_key_store,
             &mut store.kyber_pre_key_store,
         ))
-        .unwrap()
     }
 
     fn oracle_seal(
@@ -924,6 +935,47 @@ mod pq_full_flow {
         assert_eq!(opened.decrypted.kyber_pre_key_id, None);
     }
 
+    /// The pre key message binds the certificate's address as sender and the destination as
+    /// recipient, so the oracle refuses it on another device of the same account.
+    #[test]
+    fn natively_sealed_pre_key_messages_bind_both_addresses() {
+        use crate::message::encode_addresses;
+        let (authority, mut alice, mut bob) = native_to_oracle();
+        let certificate = native_certificate(&authority, &alice);
+        let destination = native_addr(&bob.address());
+        let sealed = sealed_sender_encrypt_with_policy(
+            &destination,
+            &certificate,
+            b"bound",
+            ContentHint::Default,
+            None,
+            PqRequired,
+            &mut alice.store,
+            &mut rng(),
+        )
+        .unwrap();
+
+        let bob_identity = {
+            use recent::IdentityKeyStore as _;
+            let pair = block_on(bob.store.get_identity_key_pair()).unwrap();
+            native::IdentityKeyPair::try_from(&pair.serialize()[..]).unwrap()
+        };
+        let content = sealed_sender_decrypt_to_usmc(&sealed, &bob_identity).unwrap();
+        let native::CiphertextMessage::PreKeyMessage(message) =
+            native::CiphertextMessage::parse(true, content.contents()).unwrap()
+        else {
+            panic!("a first message is a pre key message");
+        };
+        let sender = native_addr(&alice.address());
+        assert_eq!(
+            message.message().addresses(),
+            encode_addresses(&sender, &destination).as_deref()
+        );
+
+        assert!(oracle_open_as(&authority, &mut bob, &sealed, 3).is_err());
+        assert_eq!(oracle_open(&authority, &mut bob, &sealed).message, b"bound");
+    }
+
     #[test]
     fn oracle_opens_a_v4_session_with_a_sealed_pre_key_message() {
         let (authority, mut alice, mut bob) = oracle_to_native();
@@ -933,16 +985,19 @@ mod pq_full_flow {
             device_id: 3.into(),
             ..local(&bob)
         };
-        assert!(sealed_sender_decrypt_with_policy(
-            &sealed,
-            &authority.trust_roots(),
-            NOW,
-            &redirected,
-            PqRequired,
-            &mut bob.store,
-            &mut rng(),
-        )
-        .is_err());
+        // A mismatch fails like a bad MAC: no session state accepts the message.
+        assert!(matches!(
+            sealed_sender_decrypt_with_policy(
+                &sealed,
+                &authority.trust_roots(),
+                NOW,
+                &redirected,
+                PqRequired,
+                &mut bob.store,
+                &mut rng(),
+            ),
+            Err(Error::NoMatchingSession(sender)) if sender == format!("{SENDER_UUID}.1")
+        ));
         assert!(bob.has_kyber_pre_key(1));
 
         let opened = sealed_sender_decrypt_with_policy(
