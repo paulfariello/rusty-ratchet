@@ -33,7 +33,9 @@ Keep the wire layout, every domain-separation label and the order and names of p
 statement equations byte-identical to libsignal: those are the protocol. Everything else (types,
 helpers, control flow) is ours; read libsignal's source to learn the protocol, never transliterate
 it. Builder misuse (unsupported attribute counts, one key ID bound to two keys, verified or
-not) returns `Error::Usage` instead of panicking (ADR 0017 for the unverified case).
+not) returns `Error::Usage` instead of panicking (ADR 0017 for the unverified case). A type that
+holds a secret (key, profile key, nonce, credential MAC) gets a hand-written `Debug` that prints
+none of it, no `Copy`, and `Zeroize` plus a `Drop` calling it (ADR 0008, 0023).
 
 ## Group send endorsements
 
