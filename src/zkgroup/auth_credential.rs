@@ -485,14 +485,37 @@ mod tests {
             Err(Error::Verification)
         );
 
-        let mut bytes = presentation.serialize();
-        let last = bytes.len() - 9;
-        bytes[last] ^= 1;
-        if let Ok(tampered) = AuthCredentialPresentation::deserialize(&bytes) {
-            assert!(server
-                .verify_auth_credential_presentation(&group().public_params(), &tampered, time)
-                .is_err());
-        }
+        // The presentation ends with the poksho proof's responses, the ACI and PNI ciphertexts
+        // and the redemption time. These edits all keep it parseable (the responses are parsed
+        // only by the verifier), so only the proof can refuse them; the verification time stays
+        // inside the claimed redemption window.
+        let bytes = presentation.serialize();
+        let time_at = bytes.len() - 8;
+        let pni_at = time_at - 64;
+        let aci_at = pni_at - 64;
+        let last_response_at = aci_at - 32;
+        let tamper = |edit: &dyn Fn(&mut Vec<u8>)| {
+            let mut tampered = bytes.clone();
+            edit(&mut tampered);
+            assert_ne!(tampered, bytes);
+            let tampered = AuthCredentialPresentation::deserialize(&tampered).unwrap();
+            server.verify_auth_credential_presentation(&group().public_params(), &tampered, time)
+        };
+        assert_eq!(
+            tamper(&|b| b[last_response_at] ^= 1),
+            Err(Error::Verification)
+        );
+        assert_eq!(
+            tamper(&|b| b[time_at..].copy_from_slice(&day(20_001).epoch_seconds().to_le_bytes())),
+            Err(Error::Verification)
+        );
+        assert_eq!(
+            tamper(&|b| {
+                let (aci, pni) = b[aci_at..time_at].split_at_mut(64);
+                aci.swap_with_slice(pni);
+            }),
+            Err(Error::Verification)
+        );
         let mut wrong_version = presentation.serialize();
         wrong_version[0] = 2;
         assert!(AuthCredentialPresentation::deserialize(&wrong_version).is_err());
