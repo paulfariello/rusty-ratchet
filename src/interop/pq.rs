@@ -264,7 +264,7 @@ impl PqParty for PqNative {
 pub(super) struct PqOracle {
     name: String,
     device: u8,
-    store: pq_oracle::InMemSignalProtocolStore,
+    pub store: pq_oracle::InMemSignalProtocolStore,
     spqr: bool,
     accepted_base_keys: HashSet<Vec<u8>>,
 }

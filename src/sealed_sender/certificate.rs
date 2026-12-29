@@ -6,7 +6,7 @@ use subtle::Choice;
 
 use super::proto;
 use super::service_id::format_uuid;
-use crate::address::DeviceId;
+use crate::address::{DeviceId, ProtocolAddress};
 use crate::curve::{PrivateKey, PublicKey};
 use crate::error::{Error, Result};
 
@@ -269,8 +269,29 @@ impl SenderCertificate {
         })
     }
 
+    /// Checks the certificate at `now_millis` and only then yields the sender it vouches for.
     /// A certificate is still valid during the millisecond it expires.
+    pub fn validated(
+        &self,
+        trust_roots: &TrustRoots,
+        now_millis: u64,
+    ) -> Result<ValidatedSenderCertificate> {
+        self.check(trust_roots, now_millis)?;
+        Ok(ValidatedSenderCertificate {
+            certificate: self.clone(),
+        })
+    }
+
+    /// A certificate is still valid during the millisecond it expires, as with [`Self::validated`].
+    #[deprecated(
+        since = "0.1.1",
+        note = "use `validated`, which returns the sender fields once they are vouched for"
+    )]
     pub fn validate(&self, trust_roots: &TrustRoots, now_millis: u64) -> Result<()> {
+        self.check(trust_roots, now_millis)
+    }
+
+    fn check(&self, trust_roots: &TrustRoots, now_millis: u64) -> Result<()> {
         let server = self.server_certificate(trust_roots)?;
         trust_roots.validate_server_certificate(server)?;
         if !server
@@ -303,20 +324,47 @@ impl SenderCertificate {
         &self.signer
     }
 
+    #[deprecated(
+        since = "0.1.1",
+        note = "unvalidated: read it from the `ValidatedSenderCertificate` that `validated` returns"
+    )]
     pub fn key(&self) -> &PublicKey {
         &self.key
     }
 
+    #[deprecated(
+        since = "0.1.1",
+        note = "unvalidated: read it from the `ValidatedSenderCertificate` that `validated` returns"
+    )]
     pub fn sender_uuid(&self) -> &str {
         &self.sender_uuid
     }
 
+    #[deprecated(
+        since = "0.1.1",
+        note = "unvalidated: read it from the `ValidatedSenderCertificate` that `validated` returns"
+    )]
     pub fn sender_e164(&self) -> Option<&str> {
         self.sender_e164.as_deref()
     }
 
+    #[deprecated(
+        since = "0.1.1",
+        note = "unvalidated: read it from the `ValidatedSenderCertificate` that `validated` returns"
+    )]
     pub fn sender_device_id(&self) -> DeviceId {
         self.sender_device_id
+    }
+
+    /// The envelope's sender key is compared with it before the certificate is validated, as
+    /// libsignal does: a mismatch is refused whatever the certificate says.
+    pub(super) fn unvalidated_key(&self) -> &PublicKey {
+        &self.key
+    }
+
+    /// Only for a certificate the caller holds as its own, to bind its address when sending.
+    pub(super) fn own_address(&self) -> ProtocolAddress {
+        ProtocolAddress::new(self.sender_uuid.clone(), self.sender_device_id)
     }
 
     pub fn expiration(&self) -> u64 {
@@ -325,6 +373,66 @@ impl SenderCertificate {
 
     pub fn serialized(&self) -> &[u8] {
         &self.serialized
+    }
+}
+
+/// A sender certificate that passed [`SenderCertificate::validated`]: the only way to read the
+/// sender it vouches for, so no caller acts on a sender nobody vouched for.
+///
+/// ```
+/// use rusty_ratchet::sealed_sender::{SenderCertificate, TrustRoots};
+///
+/// fn sender(certificate: &SenderCertificate, roots: &TrustRoots, now: u64) -> rusty_ratchet::Result<String> {
+///     Ok(certificate.validated(roots, now)?.sender_uuid().to_string())
+/// }
+/// ```
+///
+/// Reading the sender of an unvalidated certificate is deprecated:
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// use rusty_ratchet::sealed_sender::{SenderCertificate, TrustRoots};
+///
+/// fn sender(certificate: &SenderCertificate, _roots: &TrustRoots, _now: u64) -> rusty_ratchet::Result<String> {
+///     Ok(certificate.sender_uuid().to_string())
+/// }
+/// ```
+///
+/// and a `ValidatedSenderCertificate` cannot be made without validating:
+///
+/// ```compile_fail,E0451
+/// use rusty_ratchet::sealed_sender::{SenderCertificate, TrustRoots, ValidatedSenderCertificate};
+///
+/// fn sender(certificate: &SenderCertificate, _roots: &TrustRoots, _now: u64) -> rusty_ratchet::Result<String> {
+///     let validated = ValidatedSenderCertificate { certificate: certificate.clone() };
+///     Ok(validated.sender_uuid().to_string())
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct ValidatedSenderCertificate {
+    certificate: SenderCertificate,
+}
+
+impl ValidatedSenderCertificate {
+    pub fn sender_uuid(&self) -> &str {
+        &self.certificate.sender_uuid
+    }
+
+    pub fn sender_e164(&self) -> Option<&str> {
+        self.certificate.sender_e164.as_deref()
+    }
+
+    pub fn sender_device_id(&self) -> DeviceId {
+        self.certificate.sender_device_id
+    }
+
+    /// The sender's identity key.
+    pub fn key(&self) -> &PublicKey {
+        &self.certificate.key
+    }
+
+    pub fn certificate(&self) -> &SenderCertificate {
+        &self.certificate
     }
 }
 
@@ -417,14 +525,31 @@ pub(crate) mod tests {
         let key = sender_key();
         let issued = authority.issue(key, 3);
         let parsed = SenderCertificate::deserialize(issued.serialized()).unwrap();
-        assert_eq!(parsed.sender_uuid(), SENDER_UUID);
-        assert_eq!(parsed.sender_e164(), Some("+15550000001"));
-        assert_eq!(parsed.sender_device_id(), DeviceId::from(3));
         assert_eq!(parsed.expiration(), EXPIRATION);
-        assert_eq!(parsed.key(), &key);
-        parsed
-            .validate(&authority.trust_roots(), EXPIRATION)
+        let sender = parsed
+            .validated(&authority.trust_roots(), EXPIRATION)
             .unwrap();
+        assert_eq!(sender.sender_uuid(), SENDER_UUID);
+        assert_eq!(sender.sender_e164(), Some("+15550000001"));
+        assert_eq!(sender.sender_device_id(), DeviceId::from(3));
+        assert_eq!(sender.key(), &key);
+        assert_eq!(sender.certificate().serialized(), issued.serialized());
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn deprecated_validate_agrees_with_validated() {
+        let authority = Authority::new(7);
+        let certificate = authority.issue(sender_key(), 1);
+        for now in [0, EXPIRATION, EXPIRATION + 1] {
+            assert_eq!(
+                certificate.validate(&authority.trust_roots(), now).is_ok(),
+                certificate.validated(&authority.trust_roots(), now).is_ok()
+            );
+        }
+        let sender = certificate.validated(&authority.trust_roots(), 0).unwrap();
+        assert_eq!(certificate.sender_uuid(), sender.sender_uuid());
+        assert_eq!(certificate.key(), sender.key());
     }
 
     #[test]
@@ -432,7 +557,7 @@ pub(crate) mod tests {
         let authority = Authority::new(7);
         let certificate = authority.issue(sender_key(), 1);
         assert!(matches!(
-            certificate.validate(&authority.trust_roots(), EXPIRATION + 1),
+            certificate.validated(&authority.trust_roots(), EXPIRATION + 1),
             Err(Error::InvalidCertificate("sender certificate expired"))
         ));
     }
@@ -443,7 +568,7 @@ pub(crate) mod tests {
         let other = Authority::new(7);
         let certificate = authority.issue(sender_key(), 1);
         assert!(matches!(
-            certificate.validate(&other.trust_roots(), 0),
+            certificate.validated(&other.trust_roots(), 0),
             Err(Error::InvalidCertificate(
                 "server certificate not signed by a trust root"
             ))
@@ -457,7 +582,7 @@ pub(crate) mod tests {
         let roots = TrustRoots::new(vec![other.root.public_key, authority.root.public_key]);
         authority
             .issue(sender_key(), 1)
-            .validate(&roots, 0)
+            .validated(&roots, 0)
             .unwrap();
     }
 
@@ -466,7 +591,7 @@ pub(crate) mod tests {
         let authority = Authority::new(0xDEAD_C357);
         let roots = authority.trust_roots().with_revoked_key_id(0xDEAD_C357);
         assert!(matches!(
-            authority.issue(sender_key(), 1).validate(&roots, 0),
+            authority.issue(sender_key(), 1).validated(&roots, 0),
             Err(Error::InvalidCertificate("revoked server certificate"))
         ));
     }
@@ -487,7 +612,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(matches!(
-            forged.validate(&authority.trust_roots(), 0),
+            forged.validated(&authority.trust_roots(), 0),
             Err(Error::InvalidCertificate(
                 "sender certificate not signed by the server"
             ))
@@ -505,7 +630,7 @@ pub(crate) mod tests {
         data.expires = Some(u64::MAX);
         outer.certificate = Some(data.encode_to_vec());
         let tampered = SenderCertificate::deserialize(&outer.encode_to_vec()).unwrap();
-        assert!(tampered.validate(&authority.trust_roots(), 0).is_err());
+        assert!(tampered.validated(&authority.trust_roots(), 0).is_err());
     }
 
     #[test]
@@ -515,18 +640,17 @@ pub(crate) mod tests {
         data.signer = Some(proto::Signer::Id(0x7357));
         data.sender_uuid = Some(proto::SenderUuid::UuidBytes(vec![0xab; 16]));
         let certificate = SenderCertificate::deserialize(&authority.sign_raw(data)).unwrap();
-        assert_eq!(
-            certificate.sender_uuid(),
-            "abababab-abab-abab-abab-abababababab"
-        );
         assert!(matches!(
-            certificate.validate(&authority.trust_roots(), 0),
+            certificate.validated(&authority.trust_roots(), 0),
             Err(Error::InvalidCertificate("unknown server certificate id"))
         ));
         let roots = authority
             .trust_roots()
             .with_known_server_certificate(authority.server_certificate.clone());
-        certificate.validate(&roots, 0).unwrap();
+        assert_eq!(
+            certificate.validated(&roots, 0).unwrap().sender_uuid(),
+            "abababab-abab-abab-abab-abababababab"
+        );
     }
 
     #[test]
@@ -539,7 +663,7 @@ pub(crate) mod tests {
         let roots = other
             .trust_roots()
             .with_known_server_certificate(authority.server_certificate.clone());
-        assert!(certificate.validate(&roots, 0).is_err());
+        assert!(certificate.validated(&roots, 0).is_err());
     }
 
     #[test]
@@ -583,7 +707,7 @@ pub(crate) mod tests {
         let serialized = authority.issue(sender_key(), 1).serialized().to_vec();
         for len in 0..serialized.len() {
             if let Ok(certificate) = SenderCertificate::deserialize(&serialized[..len]) {
-                assert!(certificate.validate(&authority.trust_roots(), 0).is_err());
+                assert!(certificate.validated(&authority.trust_roots(), 0).is_err());
             }
         }
     }

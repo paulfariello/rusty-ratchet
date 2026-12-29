@@ -114,6 +114,21 @@ impl Authority {
     }
 }
 
+/// Recent libsignal reads registration ids from session records; ours have the same layout.
+fn session_with_registration_id(registration_id: u16) -> recent::SessionRecord {
+    use crate::proto;
+    use prost::Message as _;
+    let record = proto::RecordStructure {
+        current_session: Some(proto::SessionStructure {
+            session_version: 4,
+            remote_registration_id: registration_id.into(),
+            ..Default::default()
+        }),
+        previous_sessions: vec![],
+    };
+    recent::SessionRecord::deserialize(&record.encode_to_vec()).unwrap()
+}
+
 fn recent_content_type(content_type: ContentType) -> recent::CiphertextMessageType {
     match content_type {
         ContentType::PreKeyMessage => recent::CiphertextMessageType::PreKey,
@@ -174,19 +189,19 @@ mod certificates {
         let key = native::KeyPair::generate(&mut rng()).public_key;
         let issued = authority.issue_in_oracle(key, 7);
         let parsed = SenderCertificate::deserialize(issued.serialized().unwrap()).unwrap();
-        assert_eq!(parsed.sender_uuid(), SENDER_UUID);
-        assert_eq!(parsed.sender_e164(), Some("+15550000002"));
-        assert_eq!(u32::from(parsed.sender_device_id()), 7);
         assert_eq!(parsed.expiration(), EXPIRATION);
-        assert_eq!(parsed.key(), &key);
-        parsed
-            .validate(&authority.trust_roots(), EXPIRATION)
+        let sender = parsed
+            .validated(&authority.trust_roots(), EXPIRATION)
             .unwrap();
+        assert_eq!(sender.sender_uuid(), SENDER_UUID);
+        assert_eq!(sender.sender_e164(), Some("+15550000002"));
+        assert_eq!(u32::from(sender.sender_device_id()), 7);
+        assert_eq!(sender.key(), &key);
         assert!(parsed
-            .validate(&authority.trust_roots(), EXPIRATION + 1)
+            .validated(&authority.trust_roots(), EXPIRATION + 1)
             .is_err());
         assert!(parsed
-            .validate(&Authority::new().trust_roots(), NOW)
+            .validated(&Authority::new().trust_roots(), NOW)
             .is_err());
     }
 
@@ -235,7 +250,6 @@ mod certificates {
             .unwrap());
 
         let parsed = SenderCertificate::deserialize(&serialized).unwrap();
-        assert_eq!(parsed.sender_uuid(), oracle.sender_uuid().unwrap());
         let known = ServerCertificate::new(
             TEST_SERVER_CERTIFICATE_ID,
             server.public_key(),
@@ -243,10 +257,11 @@ mod certificates {
             &mut rng(),
         );
         let roots = TrustRoots::new(vec![root.public_key()]);
-        assert!(parsed.validate(&roots, NOW).is_err());
-        parsed
-            .validate(&roots.with_known_server_certificate(known), NOW)
+        assert!(parsed.validated(&roots, NOW).is_err());
+        let sender = parsed
+            .validated(&roots.with_known_server_certificate(known), NOW)
             .unwrap();
+        assert_eq!(sender.sender_uuid(), oracle.sender_uuid().unwrap());
     }
 
     #[test]
@@ -305,7 +320,7 @@ mod v1 {
             assert_same_content(&opened, &content);
             opened
                 .sender()
-                .validate(&authority.trust_roots(), NOW)
+                .validated(&authority.trust_roots(), NOW)
                 .unwrap();
         }
     }
@@ -399,21 +414,6 @@ mod v2 {
 
     fn excluded() -> Vec<ServiceId> {
         vec![ServiceId::aci([0x44; 16]), ServiceId::pni([0x55; 16])]
-    }
-
-    /// Recent libsignal reads registration ids from session records; ours have the same layout.
-    fn session_with_registration_id(registration_id: u16) -> recent::SessionRecord {
-        use crate::proto;
-        use prost::Message as _;
-        let record = proto::RecordStructure {
-            current_session: Some(proto::SessionStructure {
-                session_version: 4,
-                remote_registration_id: registration_id.into(),
-                ..Default::default()
-            }),
-            previous_sessions: vec![],
-        };
-        recent::SessionRecord::deserialize(&record.encode_to_vec()).unwrap()
     }
 
     fn oracle_encrypt(
@@ -752,6 +752,493 @@ mod full_flow {
     }
 }
 
+/// Full flow over v4 sessions against recent libsignal, in v1 and v2 envelopes: the policy
+/// variants carry PQXDH and SPQR messages and bind both addresses as libsignal does.
+mod pq_full_flow {
+    use std::time::SystemTime;
+
+    use super::*;
+    use crate::error::Error;
+    use crate::interop::pq::{PqNative, PqOracle, PqParty};
+    use crate::sealed_sender::{
+        sealed_sender_decrypt_with_policy, sealed_sender_encrypt_with_policy,
+    };
+    use native::ProtocolPolicy::{PqRequired, V3Only};
+
+    fn local(party: &impl Peer) -> LocalAddress {
+        let (uuid, device) = party.address();
+        LocalAddress {
+            uuid,
+            e164: None,
+            device_id: device.into(),
+        }
+    }
+
+    fn native_certificate(authority: &Authority, party: &PqNative) -> SenderCertificate {
+        let identity = party.store.get_identity_key_pair().unwrap();
+        let (uuid, device) = party.address();
+        authority.issue(&uuid, *identity.public_key(), device)
+    }
+
+    fn oracle_certificate(authority: &Authority, party: &PqOracle) -> recent::SenderCertificate {
+        use recent::IdentityKeyStore as _;
+        let identity = block_on(party.store.get_identity_key_pair()).unwrap();
+        let key = native::PublicKey::deserialize(&identity.public_key().serialize()).unwrap();
+        let (uuid, device) = party.address();
+        let server = recent::ServerCertificate::new(
+            42,
+            recent_public(&authority.server.public_key),
+            &recent_private(&authority.root.private_key),
+            &mut recent_rng(),
+        )
+        .unwrap();
+        recent::SenderCertificate::new(
+            uuid,
+            None,
+            recent_public(&key),
+            recent_device(device),
+            recent::Timestamp::from_epoch_millis(EXPIRATION),
+            server,
+            &recent_private(&authority.server.private_key),
+            &mut recent_rng(),
+        )
+        .unwrap()
+    }
+
+    fn oracle_open(
+        authority: &Authority,
+        party: &mut PqOracle,
+        sealed: &[u8],
+    ) -> recent::SealedSenderDecryptionResult {
+        let device = party.address().1;
+        oracle_open_as(authority, party, sealed, device).unwrap()
+    }
+
+    /// Opens as if the oracle were `device` of its account.
+    fn oracle_open_as(
+        authority: &Authority,
+        party: &mut PqOracle,
+        sealed: &[u8],
+        device: u32,
+    ) -> std::result::Result<recent::SealedSenderDecryptionResult, recent::SignalProtocolError>
+    {
+        let uuid = party.address().0;
+        let store = &mut party.store;
+        block_on(recent::sealed_sender_decrypt(
+            sealed,
+            &recent_public(&authority.root.public_key),
+            recent::Timestamp::from_epoch_millis(NOW),
+            None,
+            uuid,
+            recent_device(device),
+            &mut store.identity_store,
+            &mut store.session_store,
+            &mut store.pre_key_store,
+            &store.signed_pre_key_store,
+            &mut store.kyber_pre_key_store,
+        ))
+    }
+
+    fn oracle_seal(
+        authority: &Authority,
+        from: &mut PqOracle,
+        to: &impl Peer,
+        plaintext: &[u8],
+    ) -> Vec<u8> {
+        let certificate = oracle_certificate(authority, from);
+        let (uuid, device) = to.address();
+        let store = &mut from.store;
+        block_on(recent::sealed_sender_encrypt(
+            &recent_address(&uuid, device),
+            &certificate,
+            plaintext,
+            &mut store.session_store,
+            &mut store.identity_store,
+            SystemTime::now(),
+            &mut recent_rng(),
+        ))
+        .unwrap()
+    }
+
+    fn native_to_oracle() -> (Authority, PqNative, PqOracle) {
+        let mut alice = PqNative::generate(SENDER_UUID, 1);
+        let bob = PqOracle::generate(RECIPIENT_UUID, 2);
+        alice
+            .start_session(&bob.address(), &bob.bundle(Some(1), 1))
+            .unwrap();
+        (Authority::new(), alice, bob)
+    }
+
+    fn oracle_to_native() -> (Authority, PqOracle, PqNative) {
+        let mut alice = PqOracle::generate(SENDER_UUID, 1);
+        let bob = PqNative::generate(RECIPIENT_UUID, 2);
+        alice
+            .start_session(&bob.address(), &bob.bundle(Some(1), 1))
+            .unwrap();
+        (Authority::new(), alice, bob)
+    }
+
+    #[test]
+    fn native_seals_v4_messages_the_oracle_opens_and_reads_the_sealed_reply() {
+        let (authority, mut alice, mut bob) = native_to_oracle();
+        for text in [&b"first, as a pre key message"[..], b"second"] {
+            let sealed = sealed_sender_encrypt_with_policy(
+                &native_addr(&bob.address()),
+                &native_certificate(&authority, &alice),
+                text,
+                ContentHint::Resendable,
+                None,
+                PqRequired,
+                &mut alice.store,
+                &mut rng(),
+            )
+            .unwrap();
+            assert_eq!(sealed[0], 0x11);
+            let opened = oracle_open(&authority, &mut bob, &sealed);
+            assert_eq!(opened.message, text);
+            assert_eq!(opened.sender_uuid, SENDER_UUID);
+            assert_eq!(u32::from(opened.device_id), 1);
+        }
+
+        let reply = oracle_seal(&authority, &mut bob, &alice, b"reply");
+        let before = alice.store.sessions.clone();
+        assert!(matches!(
+            sealed_sender_decrypt(
+                &reply,
+                &authority.trust_roots(),
+                NOW,
+                &local(&alice),
+                &mut alice.store,
+                &mut rng(),
+            ),
+            Err(Error::PolicyViolation {
+                policy: V3Only,
+                version: 4
+            })
+        ));
+        assert_eq!(alice.store.sessions, before);
+        let opened = sealed_sender_decrypt_with_policy(
+            &reply,
+            &authority.trust_roots(),
+            NOW,
+            &local(&alice),
+            PqRequired,
+            &mut alice.store,
+            &mut rng(),
+        )
+        .unwrap();
+        assert_eq!(opened.decrypted.plaintext, b"reply");
+        assert_eq!(opened.sender.sender_uuid(), RECIPIENT_UUID);
+        assert_eq!(u32::from(opened.sender.sender_device_id()), 2);
+        assert_eq!(opened.content_hint, ContentHint::Default);
+        assert_eq!(opened.decrypted.pre_key_id, None);
+        assert_eq!(opened.decrypted.kyber_pre_key_id, None);
+    }
+
+    /// The pre key message binds the certificate's address as sender and the destination as
+    /// recipient, so the oracle refuses it on another device of the same account.
+    #[test]
+    fn natively_sealed_pre_key_messages_bind_both_addresses() {
+        use crate::message::encode_addresses;
+        let (authority, mut alice, mut bob) = native_to_oracle();
+        let certificate = native_certificate(&authority, &alice);
+        let destination = native_addr(&bob.address());
+        let sealed = sealed_sender_encrypt_with_policy(
+            &destination,
+            &certificate,
+            b"bound",
+            ContentHint::Default,
+            None,
+            PqRequired,
+            &mut alice.store,
+            &mut rng(),
+        )
+        .unwrap();
+
+        let bob_identity = {
+            use recent::IdentityKeyStore as _;
+            let pair = block_on(bob.store.get_identity_key_pair()).unwrap();
+            native::IdentityKeyPair::try_from(&pair.serialize()[..]).unwrap()
+        };
+        let content = sealed_sender_decrypt_to_usmc(&sealed, &bob_identity).unwrap();
+        let native::CiphertextMessage::PreKeyMessage(message) =
+            native::CiphertextMessage::parse(true, content.contents()).unwrap()
+        else {
+            panic!("a first message is a pre key message");
+        };
+        let sender = native_addr(&alice.address());
+        assert_eq!(
+            message.message().addresses(),
+            encode_addresses(&sender, &destination).as_deref()
+        );
+
+        assert!(oracle_open_as(&authority, &mut bob, &sealed, 3).is_err());
+        assert_eq!(oracle_open(&authority, &mut bob, &sealed).message, b"bound");
+    }
+
+    #[test]
+    fn oracle_opens_a_v4_session_with_a_sealed_pre_key_message() {
+        let (authority, mut alice, mut bob) = oracle_to_native();
+        let sealed = oracle_seal(&authority, &mut alice, &bob, b"hello, sealed");
+
+        let redirected = LocalAddress {
+            device_id: 3.into(),
+            ..local(&bob)
+        };
+        // A mismatch fails like a bad MAC: no session state accepts the message.
+        assert!(matches!(
+            sealed_sender_decrypt_with_policy(
+                &sealed,
+                &authority.trust_roots(),
+                NOW,
+                &redirected,
+                PqRequired,
+                &mut bob.store,
+                &mut rng(),
+            ),
+            Err(Error::NoMatchingSession(sender)) if sender == format!("{SENDER_UUID}.1")
+        ));
+        assert!(bob.has_kyber_pre_key(1));
+
+        let opened = sealed_sender_decrypt_with_policy(
+            &sealed,
+            &authority.trust_roots(),
+            NOW,
+            &local(&bob),
+            PqRequired,
+            &mut bob.store,
+            &mut rng(),
+        )
+        .unwrap();
+        assert_eq!(opened.decrypted.plaintext, b"hello, sealed");
+        assert_eq!(opened.decrypted.pre_key_id, Some(1.into()));
+        assert_eq!(opened.decrypted.kyber_pre_key_id, Some(1.into()));
+        assert!(!bob.has_kyber_pre_key(1));
+
+        let reply = bob.encrypt(&alice.address(), b"unsealed reply");
+        assert_eq!(
+            alice.decrypt(&bob.address(), &reply).unwrap(),
+            b"unsealed reply"
+        );
+    }
+
+    #[test]
+    fn oracle_v2_envelopes_carry_v4_messages_natively() {
+        use recent::SessionStore as _;
+        let (authority, mut alice, mut bob) = oracle_to_native();
+        for (index, text) in [&b"pre key message"[..], b"after the reply"]
+            .iter()
+            .enumerate()
+        {
+            let message = alice.encrypt(&bob.address(), text);
+            let content = recent::UnidentifiedSenderMessageContent::new(
+                if message.prekey {
+                    recent::CiphertextMessageType::PreKey
+                } else {
+                    recent::CiphertextMessageType::Whisper
+                },
+                oracle_certificate(&authority, &alice),
+                message.bytes,
+                recent::ContentHint::Resendable,
+                group_for(index + 1),
+            )
+            .unwrap();
+            let destination = recent_address(RECIPIENT_UUID, 2);
+            let session = block_on(alice.store.load_session(&destination))
+                .unwrap()
+                .unwrap();
+            let sent = block_on(recent::sealed_sender_multi_recipient_encrypt(
+                &[&destination],
+                &[&session],
+                [],
+                &content,
+                &alice.store.identity_store,
+                &mut recent_rng(),
+            ))
+            .unwrap();
+            let parsed = SealedSenderV2SentMessage::parse(&sent).unwrap();
+            let received = parsed
+                .received_message(parsed.recipients().next().unwrap().1)
+                .unwrap();
+            assert_eq!(received[0], 0x22);
+            let opened = sealed_sender_decrypt_with_policy(
+                &received,
+                &authority.trust_roots(),
+                NOW,
+                &local(&bob),
+                PqRequired,
+                &mut bob.store,
+                &mut rng(),
+            )
+            .unwrap();
+            assert_eq!(opened.decrypted.plaintext, *text);
+            assert_eq!(opened.sender.sender_uuid(), SENDER_UUID);
+            assert_eq!(opened.content_hint, ContentHint::Resendable);
+            assert_eq!(opened.group_id, group_for(index + 1));
+            let reply = bob.encrypt(&alice.address(), b"ack");
+            assert_eq!(alice.decrypt(&bob.address(), &reply).unwrap(), b"ack");
+        }
+    }
+
+    #[test]
+    fn native_v2_envelopes_carry_v4_messages_to_the_oracle() {
+        let (authority, mut alice, mut bob) = native_to_oracle();
+        let bob_identity = {
+            use recent::IdentityKeyStore as _;
+            let pair = block_on(bob.store.get_identity_key_pair()).unwrap();
+            native::IdentityKey::decode(&pair.identity_key().serialize()).unwrap()
+        };
+        let bob_registration_id = {
+            use recent::IdentityKeyStore as _;
+            block_on(bob.store.get_local_registration_id()).unwrap()
+        };
+        let recipient = MultiRecipient {
+            service_id: ServiceId::parse(RECIPIENT_UUID).unwrap(),
+            identity_key: bob_identity,
+            devices: vec![(2.into(), u16::try_from(bob_registration_id).unwrap())],
+        };
+        let sender_identity = alice.store.get_identity_key_pair().unwrap();
+        for text in [&b"pre key message"[..], b"second"] {
+            let message = alice.encrypt(&bob.address(), text);
+            let content = UnidentifiedSenderMessageContent::new(
+                if message.prekey {
+                    ContentType::PreKeyMessage
+                } else {
+                    ContentType::Message
+                },
+                native_certificate(&authority, &alice),
+                message.bytes,
+                ContentHint::Implicit,
+                None,
+            );
+            let sent = sealed_sender_multi_recipient_encrypt(
+                std::slice::from_ref(&recipient),
+                &[],
+                &content,
+                &sender_identity,
+                &mut rng(),
+            )
+            .unwrap();
+            let parsed = SealedSenderV2SentMessage::parse(&sent).unwrap();
+            let received = parsed
+                .received_message(parsed.recipients().next().unwrap().1)
+                .unwrap();
+            let opened = oracle_open(&authority, &mut bob, &received);
+            assert_eq!(opened.message, text);
+            assert_eq!(opened.sender_uuid, SENDER_UUID);
+        }
+    }
+}
+
+/// Signal v3 messages, which recent libsignal can no longer make, inside envelopes recent
+/// libsignal seals with v1 and v2: the policy variants open them under `V3Only` only.
+mod v3_in_recent_envelopes {
+    use super::*;
+    use crate::error::Error;
+    use crate::sealed_sender::sealed_sender_decrypt_with_policy;
+    use native::ProtocolPolicy::{PqRequired, V3Only};
+
+    fn bob_local() -> LocalAddress {
+        LocalAddress {
+            uuid: RECIPIENT_UUID.to_string(),
+            e164: None,
+            device_id: 2.into(),
+        }
+    }
+
+    #[test]
+    fn oracle_envelopes_open_natively_under_v3_only() {
+        let authority = Authority::new();
+        let mut alice = Native::generate(SENDER_UUID, 1);
+        let mut bob = Native::generate(RECIPIENT_UUID, 2);
+        alice.start_session(&bob.address(), &bob.bundle()).unwrap();
+        let alice_identity = alice.store.get_identity_key_pair().unwrap();
+        let bob_identity = bob.store.get_identity_key_pair().unwrap();
+        let certificate = authority.issue_in_oracle(*alice_identity.public_key(), 1);
+        let store = recent_identity_store(
+            &alice_identity,
+            &[(RECIPIENT_UUID, 2, bob_identity.identity_key())],
+        );
+
+        for (index, text) in [
+            &b"v1 pre key message"[..],
+            b"v2 pre key message",
+            b"v1 again",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let message = alice.encrypt(&bob.address(), text);
+            let content = recent::UnidentifiedSenderMessageContent::new(
+                if message.prekey {
+                    recent::CiphertextMessageType::PreKey
+                } else {
+                    recent::CiphertextMessageType::Whisper
+                },
+                certificate.clone(),
+                message.bytes,
+                recent::ContentHint::Default,
+                None,
+            )
+            .unwrap();
+            let sealed = if index == 1 {
+                let sent = block_on(recent::sealed_sender_multi_recipient_encrypt(
+                    &[&recent_address(RECIPIENT_UUID, 2)],
+                    &[&session_with_registration_id(2)],
+                    [],
+                    &content,
+                    &store,
+                    &mut recent_rng(),
+                ))
+                .unwrap();
+                let parsed = SealedSenderV2SentMessage::parse(&sent).unwrap();
+                let (_, only) = parsed.recipients().next().unwrap();
+                parsed.received_message(only).unwrap()
+            } else {
+                block_on(recent::sealed_sender_encrypt_from_usmc(
+                    &recent_address(RECIPIENT_UUID, 2),
+                    &content,
+                    &store,
+                    &mut recent_rng(),
+                ))
+                .unwrap()
+            };
+
+            let before = bob.store.sessions.clone();
+            assert!(matches!(
+                sealed_sender_decrypt_with_policy(
+                    &sealed,
+                    &authority.trust_roots(),
+                    NOW,
+                    &bob_local(),
+                    PqRequired,
+                    &mut bob.store,
+                    &mut rng(),
+                ),
+                Err(Error::PolicyViolation {
+                    policy: PqRequired,
+                    version: 3
+                })
+            ));
+            assert_eq!(bob.store.sessions, before);
+            let opened = sealed_sender_decrypt_with_policy(
+                &sealed,
+                &authority.trust_roots(),
+                NOW,
+                &bob_local(),
+                V3Only,
+                &mut bob.store,
+                &mut rng(),
+            )
+            .unwrap();
+            assert_eq!(opened.decrypted.plaintext, *text);
+            assert_eq!(opened.sender.sender_uuid(), SENDER_UUID);
+            assert_eq!(opened.sender.sender_e164(), Some("+15550000002"));
+            assert_eq!(opened.decrypted.kyber_pre_key_id, None);
+        }
+    }
+}
+
 /// Forged, expired, misdirected and corrupted envelopes are rejected, and a rejected
 /// envelope never touches the session store.
 mod hostile {
@@ -1050,6 +1537,140 @@ mod hostile {
     }
 
     #[test]
+    fn envelopes_from_this_very_device_are_refused_under_any_policy() {
+        use crate::sealed_sender::sealed_sender_decrypt_with_policy;
+        let mut pair = pair();
+        let identity = pair.alice.store.get_identity_key_pair().unwrap();
+        let certificate = SenderCertificate::new(
+            SENDER_UUID.to_string(),
+            Some("+15550000001".to_string()),
+            *identity.public_key(),
+            1.into(),
+            EXPIRATION,
+            pair.authority.server_certificate.clone(),
+            &pair.authority.server.private_key,
+            &mut rng(),
+        )
+        .unwrap();
+        let sealed = seal(&mut pair, &certificate);
+        let roots = pair.authority.trust_roots();
+        let before = bob_state(&pair);
+        let same_number = LocalAddress {
+            uuid: RECIPIENT_UUID.to_string(),
+            e164: Some("+15550000001".to_string()),
+            device_id: 1.into(),
+        };
+        for policy in [
+            native::ProtocolPolicy::V3Only,
+            native::ProtocolPolicy::PqRequired,
+        ] {
+            assert!(matches!(
+                sealed_sender_decrypt_with_policy(
+                    &sealed,
+                    &roots,
+                    NOW,
+                    &same_number,
+                    policy,
+                    &mut pair.bob.store,
+                    &mut rng(),
+                ),
+                Err(Error::SealedSenderSelfSend)
+            ));
+        }
+        assert_eq!(bob_state(&pair), before);
+    }
+
+    #[test]
+    fn the_local_address_recognises_only_its_own_device() {
+        let authority = Authority::new();
+        let key = native::KeyPair::generate(&mut rng()).public_key;
+        let certificate = SenderCertificate::new(
+            SENDER_UUID.to_string(),
+            Some("+15550000001".to_string()),
+            key,
+            1.into(),
+            EXPIRATION,
+            authority.server_certificate.clone(),
+            &authority.server.private_key,
+            &mut rng(),
+        )
+        .unwrap();
+        let sender = certificate
+            .validated(&authority.trust_roots(), NOW)
+            .unwrap();
+        let local = |uuid: &str, e164: Option<&str>, device: u32| LocalAddress {
+            uuid: uuid.to_string(),
+            e164: e164.map(str::to_string),
+            device_id: device.into(),
+        };
+        assert!(local(SENDER_UUID, None, 1).is_sender(&sender));
+        assert!(local(RECIPIENT_UUID, Some("+15550000001"), 1).is_sender(&sender));
+        assert!(!local(SENDER_UUID, None, 2).is_sender(&sender));
+        assert!(!local(SENDER_UUID, Some("+15550000001"), 2).is_sender(&sender));
+        assert!(!local(RECIPIENT_UUID, None, 1).is_sender(&sender));
+        assert!(!local(RECIPIENT_UUID, Some("+15550000009"), 1).is_sender(&sender));
+    }
+
+    /// Opening an envelope yields its certificate unvalidated; the sender it names is
+    /// reachable only through `validated`, which a forged, expired, revoked or unknown
+    /// certificate never passes.
+    #[test]
+    fn unvalidated_senders_are_unreachable() {
+        use crate::sealed_sender::sealed_sender_decrypt_with_policy;
+        let mut pair = pair();
+        let identity = pair.alice.store.get_identity_key_pair().unwrap();
+        let impostor = Authority::new();
+        let forged = SenderCertificate::new(
+            SENDER_UUID.to_string(),
+            None,
+            *identity.public_key(),
+            1.into(),
+            EXPIRATION,
+            pair.authority.server_certificate.clone(),
+            &impostor.server.private_key,
+            &mut rng(),
+        )
+        .unwrap();
+        let sealed = seal(&mut pair, &forged);
+        let bob_identity = pair.bob.store.get_identity_key_pair().unwrap();
+        let content = sealed_sender_decrypt_to_usmc(&sealed, &bob_identity).unwrap();
+        let roots = pair.authority.trust_roots();
+        assert!(content.sender().validated(&roots, NOW).is_err());
+
+        let genuine = alice_certificate(&pair);
+        let sealed = seal(&mut pair, &genuine);
+        let content = sealed_sender_decrypt_to_usmc(&sealed, &bob_identity).unwrap();
+        for (roots, now) in [
+            (roots.clone(), EXPIRATION + 1),
+            (roots.clone().with_revoked_key_id(42), NOW),
+            (impostor.trust_roots(), NOW),
+        ] {
+            assert!(content.sender().validated(&roots, now).is_err());
+        }
+
+        let before = bob_state(&pair);
+        for (roots, now) in [
+            (roots.clone(), EXPIRATION + 1),
+            (roots.clone().with_revoked_key_id(42), NOW),
+            (impostor.trust_roots(), NOW),
+        ] {
+            assert!(matches!(
+                sealed_sender_decrypt_with_policy(
+                    &sealed,
+                    &roots,
+                    now,
+                    &bob_local(),
+                    native::ProtocolPolicy::V3Only,
+                    &mut pair.bob.store,
+                    &mut rng(),
+                ),
+                Err(Error::InvalidCertificate(_))
+            ));
+        }
+        assert_eq!(bob_state(&pair), before);
+    }
+
+    #[test]
     fn non_session_contents_are_left_to_the_caller() {
         let mut pair = pair();
         let certificate = alice_certificate(&pair);
@@ -1075,7 +1696,7 @@ mod hostile {
         ));
         let content = sealed_sender_decrypt_to_usmc(&sealed, &bob_identity).unwrap();
         assert_eq!(content.content_type(), ContentType::SenderKeyMessage);
-        content.sender().validate(&roots, NOW).unwrap();
+        content.sender().validated(&roots, NOW).unwrap();
     }
 
     #[test]
