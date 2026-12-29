@@ -21,6 +21,9 @@ exclude = [
     "/src/zkgroup/test_util.rs",
     "/src/interop/message_backup.rs",
     "/docs/adr/",
+    # The fuzz harness and its cargo-fuzz project (ADR 0025).
+    "/tests/",
+    "/fuzz/",
     "/AGENTS.md",
     "/CLAUDE.md",
     "/.pre-commit-config.yaml",

@@ -32,6 +32,18 @@ Read `README.md` and `docs/adr/` (especially 0001, 0002 and 0013) before working
   ADR 0006, 0011, 0012), and backup keys and archives against `libsignal-account-keys`
   and `libsignal-message-backup` (`message_backup.rs`, `message_backup_fixtures.rs`; ADR 0014, 0015).
   Feature-gated code is tested with `cargo test --all-features`.
+- `tests/parsers/` — a no-panic fuzz target per public parser, run by `cargo test` for a small
+  budget (`RR_FUZZ_SCALE`, `RR_FUZZ_SECONDS`); `fuzz/` runs the same targets under cargo-fuzz
+  (ADR 0025). Any new public function that turns bytes or text into a value (`deserialize`,
+  `TryFrom<&[u8]>`, `decode`, `parse*`, `from_*`) gets a target, in five places:
+  1. a `targets!` entry in `harness.rs`, with its default inputs (from its measured time per
+     input) and, if gated, its `#[cfg(feature = "...")]`;
+  2. its seeds in `harness.rs` (`seeds`);
+  3. a `fuzz_tests!` line in `main.rs`;
+  4. a `[[bin]]` in `fuzz/Cargo.toml`, with `required-features` for a gated target;
+  5. `fuzz/fuzz_targets/<name>.rs`.
+  `fuzz/Cargo.lock` is its own lockfile: keep its versions in step with `Cargo.lock` (copy
+  `Cargo.lock` over it, then `cargo fetch --manifest-path fuzz/Cargo.toml`) and audit both.
 - `src/fixtures/message_backup/` — archive fixtures checked against libsignal: change their bytes
   only on purpose, by regenerating them (`RR_REGENERATE_FIXTURES=1`).
 
