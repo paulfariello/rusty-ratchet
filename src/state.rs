@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 use prost::Message;
 use rand::{CryptoRng, Rng};
 use subtle::ConstantTimeEq;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::address::{KyberPreKeyId, PreKeyId, SignedPreKeyId};
 use super::curve::{KeyPair, PrivateKey, PublicKey};
@@ -84,10 +84,13 @@ pub struct UnacknowledgedPreKeyMessageItems {
     pub created: Duration,
 }
 
+/// Its keys and SPQR state wipe themselves on drop (ADR 0027).
 #[derive(Clone)]
 pub struct SessionState {
     session: proto::SessionStructure,
 }
+
+impl ZeroizeOnDrop for SessionState {}
 
 impl SessionState {
     pub fn new_initial(
@@ -99,18 +102,15 @@ impl SessionState {
         local_registration_id: u32,
         remote_registration_id: u32,
     ) -> Self {
-        Self {
-            session: proto::SessionStructure {
-                session_version: version.into(),
-                local_identity_public: local_identity.serialize().to_vec(),
-                remote_identity_public: remote_identity.serialize().to_vec(),
-                root_key: root_key.key.to_vec(),
-                alice_base_key: alice_base_key.serialize().to_vec(),
-                local_registration_id,
-                remote_registration_id,
-                ..Default::default()
-            },
-        }
+        let mut session = proto::SessionStructure::default();
+        session.session_version = version.into();
+        session.local_identity_public = local_identity.serialize().to_vec();
+        session.remote_identity_public = remote_identity.serialize().to_vec();
+        session.root_key = root_key.key.to_vec();
+        session.alice_base_key = alice_base_key.serialize().to_vec();
+        session.local_registration_id = local_registration_id;
+        session.remote_registration_id = remote_registration_id;
+        Self { session }
     }
 
     pub fn session_version(&self) -> u32 {
@@ -147,7 +147,8 @@ impl SessionState {
     }
 
     pub(crate) fn set_root_key(&mut self, root_key: &RootKey) {
-        self.session.root_key = root_key.key.to_vec();
+        self.session.root_key.zeroize();
+        self.session.root_key.extend_from_slice(&*root_key.key);
     }
 
     pub fn local_registration_id(&self) -> u32 {
@@ -286,11 +287,10 @@ impl SessionState {
         let mut chain = from;
         while chain.index < until {
             keys.push(if seeds_only {
-                proto::MessageKey {
-                    index: chain.index,
-                    seed: chain.message_key_seed().to_vec(),
-                    ..Default::default()
-                }
+                let mut key = proto::MessageKey::default();
+                key.index = chain.index;
+                key.seed = chain.message_key_seed().to_vec();
+                key
             } else {
                 let derived = chain.message_keys();
                 proto::MessageKey {
@@ -322,8 +322,9 @@ impl SessionState {
         &self.session.pq_ratchet_state
     }
 
-    pub(crate) fn set_pq_ratchet_state(&mut self, state: Vec<u8>) {
-        self.session.pq_ratchet_state = state;
+    pub(crate) fn set_pq_ratchet_state(&mut self, mut state: Zeroizing<Vec<u8>>) {
+        self.session.pq_ratchet_state.zeroize();
+        self.session.pq_ratchet_state = std::mem::take(&mut *state);
     }
 
     pub(crate) fn set_unacknowledged_pre_key_message_at(
@@ -383,33 +384,42 @@ impl SessionState {
     }
 }
 
+/// Wiped on drop, archived sessions included; what [`serialize`](Self::serialize) returns is the
+/// caller's to wipe (ADR 0027).
 #[derive(Clone, Default)]
 pub struct SessionRecord {
     current_session: Option<SessionState>,
-    previous_sessions: Vec<Vec<u8>>,
+    previous_sessions: Vec<Zeroizing<Vec<u8>>>,
     tahini: Option<proto::TahiniSessionManagementState>,
 }
 
+impl ZeroizeOnDrop for SessionRecord {}
+
 impl SessionRecord {
     pub fn deserialize(bytes: &[u8]) -> Result<Self> {
-        let record = proto::RecordStructure::decode(bytes)
+        let mut record = proto::RecordStructure::decode(bytes)
             .map_err(|_| Error::InvalidState("bad session record encoding"))?;
+        let mut previous_sessions: Vec<Zeroizing<Vec<u8>>> =
+            std::mem::take(&mut record.previous_sessions)
+                .into_iter()
+                .map(Zeroizing::new)
+                .collect();
         // Records from older versions keep up to 40, and every one is tried on each message.
-        let mut previous_sessions = record.previous_sessions;
         previous_sessions.truncate(ARCHIVED_STATES_MAX_LENGTH);
         Ok(Self {
             current_session: record
                 .current_session
+                .take()
                 .map(|session| SessionState { session }),
             previous_sessions,
-            tahini: record.tahini,
+            tahini: record.tahini.take(),
         })
     }
 
     pub fn serialize(&self) -> Vec<u8> {
         proto::RecordStructure {
             current_session: self.current_session.as_ref().map(|s| s.session.clone()),
-            previous_sessions: self.previous_sessions.clone(),
+            previous_sessions: self.previous_sessions.iter().map(|s| s.to_vec()).collect(),
             tahini: self.tahini.clone(),
         }
         .encode_to_vec()
@@ -473,7 +483,7 @@ impl SessionRecord {
             self.previous_sessions
                 .truncate(ARCHIVED_STATES_MAX_LENGTH - 1);
             self.previous_sessions
-                .insert(0, current.session.encode_to_vec());
+                .insert(0, Zeroizing::new(current.session.encode_to_vec()));
         }
         self.current_session = Some(state);
     }
@@ -537,7 +547,7 @@ impl SignedPreKeyRecord {
     }
 
     pub fn deserialize(bytes: &[u8]) -> Result<Self> {
-        let record = proto::SignedPreKeyRecordStructure::decode(bytes)
+        let mut record = proto::SignedPreKeyRecordStructure::decode(bytes)
             .map_err(|_| Error::InvalidState("bad signed pre key encoding"))?;
         Ok(Self {
             id: record.id.into(),
@@ -546,7 +556,7 @@ impl SignedPreKeyRecord {
                 PublicKey::deserialize(&record.public_key)?,
                 PrivateKey::deserialize(&record.private_key)?,
             ),
-            signature: record.signature,
+            signature: std::mem::take(&mut record.signature),
         })
     }
 
@@ -594,7 +604,7 @@ impl KyberPreKeyRecord {
     }
 
     pub fn deserialize(bytes: &[u8]) -> Result<Self> {
-        let record = proto::SignedPreKeyRecordStructure::decode(bytes)
+        let mut record = proto::SignedPreKeyRecordStructure::decode(bytes)
             .map_err(|_| Error::InvalidState("bad kyber pre key encoding"))?;
         Ok(Self {
             id: record.id.into(),
@@ -603,7 +613,7 @@ impl KyberPreKeyRecord {
                 &record.public_key,
                 &record.private_key,
             )?,
-            signature: record.signature,
+            signature: std::mem::take(&mut record.signature),
         })
     }
 
@@ -657,12 +667,9 @@ mod tests {
     use super::*;
 
     fn state(version: u32) -> SessionState {
-        SessionState {
-            session: proto::SessionStructure {
-                session_version: version,
-                ..Default::default()
-            },
-        }
+        let mut session = proto::SessionStructure::default();
+        session.session_version = version;
+        SessionState { session }
     }
 
     fn record_with_one_archived_session() -> SessionRecord {
@@ -683,6 +690,17 @@ mod tests {
         }
 
         assert_eq!(record.serialize(), before);
+    }
+
+    #[test]
+    fn a_session_record_wipes_on_drop_and_serializes_in_one_allocation() {
+        fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        wiped_on_drop::<SessionRecord>();
+        wiped_on_drop::<SessionState>();
+
+        let bytes = record_with_one_archived_session().serialize();
+
+        assert_eq!(bytes.capacity(), bytes.len());
     }
 
     #[test]
@@ -771,7 +789,7 @@ mod tests {
 /// ```compile_fail,E0624
 /// let mut record = rusty_ratchet::SessionRecord::default();
 /// let state = record.session_state_mut().unwrap();
-/// state.set_pq_ratchet_state(Vec::new());
+/// state.set_pq_ratchet_state(Default::default());
 /// ```
 /// ```compile_fail,E0624
 /// let mut record = rusty_ratchet::SessionRecord::default();

@@ -498,6 +498,7 @@ fn session_of(record: &[u8]) -> proto::SessionStructure {
     proto::RecordStructure::decode(record)
         .unwrap()
         .current_session
+        .take()
         .unwrap()
 }
 
@@ -509,7 +510,7 @@ fn creation_time_round_trips_with_libsignal() {
         .start_session_at(&bob.address(), &bob.bundle(Some(1), KYBER), at(CREATED))
         .unwrap();
     let written = alice.session_record(&bob.address());
-    let pending = session_of(&written).pending_pre_key.unwrap();
+    let pending = session_of(&written).pending_pre_key.take().unwrap();
     assert_eq!(pending.timestamp, CREATED);
     assert_eq!(
         native::SessionRecord::deserialize(&written)
@@ -524,6 +525,7 @@ fn creation_time_round_trips_with_libsignal() {
         .unwrap();
     let ours = session_of(&native.session_record(&bob.address()))
         .pending_pre_key
+        .take()
         .unwrap();
     assert_eq!(ours.timestamp, CREATED);
 }
@@ -571,8 +573,8 @@ fn libsignal_session_management_fields_survive_this_crate() {
         proto::RecordStructure::decode(carried.session_record(&bob.address()).as_slice()).unwrap();
     assert_eq!(after.tahini, before.tahini);
     assert_eq!(
-        after.current_session.unwrap().origin,
-        before.current_session.unwrap().origin
+        after.current_session.as_ref().unwrap().origin,
+        before.current_session.as_ref().unwrap().origin
     );
 }
 
@@ -615,7 +617,7 @@ fn a_new_session_from_this_crate_resets_libsignal_session_management() {
             .tahini,
         None
     );
-    let fresh = session_of(&written).alice_base_key;
+    let fresh = std::mem::take(&mut session_of(&written).alice_base_key);
 
     let mut back = PqOracle::adopt(
         ALICE_ACI,

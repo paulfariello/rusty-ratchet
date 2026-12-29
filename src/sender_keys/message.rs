@@ -159,10 +159,10 @@ impl SenderKeyDistributionMessage {
         distribution_id: DistributionId,
         chain_id: u32,
         iteration: u32,
-        chain_key: [u8; CHAIN_KEY_LEN],
+        chain_key: &[u8; CHAIN_KEY_LEN],
         signing_key: PublicKey,
     ) -> Self {
-        let chain_key = Zeroizing::new(chain_key);
+        let chain_key = Zeroizing::new(*chain_key);
         let structure = proto::SenderKeyDistributionMessageStructure {
             distribution_uuid: Some(distribution_id.as_bytes().to_vec()),
             chain_id: Some(chain_id),
@@ -223,15 +223,21 @@ impl TryFrom<&[u8]> for SenderKeyDistributionMessage {
             return Err(Error::InvalidMessage("distribution message too short"));
         }
         let message_version = check_version(bytes[0])?;
-        let structure = proto::SenderKeyDistributionMessageStructure::decode(&bytes[1..])
+        let mut structure = proto::SenderKeyDistributionMessageStructure::decode(&bytes[1..])
             .map_err(|_| Error::InvalidMessage("bad protobuf"))?;
-        let distribution_id = distribution_id(structure.distribution_uuid)?;
+        let distribution_id = distribution_id(structure.distribution_uuid.take())?;
         let chain_id = required(structure.chain_id, "missing chain id")?;
         let iteration = required(structure.iteration, "missing iteration")?;
-        let chain_key = Zeroizing::new(required(structure.chain_key, "missing chain key")?);
-        let signing_key = required(structure.signing_key, "missing signing key")?;
-        let chain_key = <[u8; CHAIN_KEY_LEN]>::try_from(chain_key.as_slice())
-            .map_err(|_| Error::InvalidMessage("bad chain key length"))?;
+        let stored_chain_key = structure
+            .chain_key
+            .as_deref()
+            .ok_or(Error::InvalidMessage("missing chain key"))?;
+        let signing_key = required(structure.signing_key.take(), "missing signing key")?;
+        if stored_chain_key.len() != CHAIN_KEY_LEN {
+            return Err(Error::InvalidMessage("bad chain key length"));
+        }
+        let mut chain_key = Zeroizing::new([0u8; CHAIN_KEY_LEN]);
+        chain_key.copy_from_slice(stored_chain_key);
         if signing_key.len() != SERIALIZED_PUBLIC_KEY_LEN {
             return Err(Error::InvalidMessage("bad signing key length"));
         }
@@ -240,7 +246,7 @@ impl TryFrom<&[u8]> for SenderKeyDistributionMessage {
             distribution_id,
             chain_id,
             iteration,
-            chain_key: Zeroizing::new(chain_key),
+            chain_key,
             signing_key: PublicKey::deserialize(&signing_key)?,
             serialized: Zeroizing::new(bytes.into()),
         })

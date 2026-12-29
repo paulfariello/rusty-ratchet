@@ -1,5 +1,11 @@
 //! SPQR state as libsignal stores it in `SessionStructure.pq_ratchet_state`:
 //! field numbers follow its `PqRatchetState` schema, so records stay byte compatible.
+//! The structs that hold secrets wipe them on drop (ADR 0027). The polynomial encoder and
+//! decoder hold chunks of the header, encapsulation key and ciphertexts, all sent in clear.
+
+use zeroize::Zeroize;
+
+use crate::proto::{wipe, wipe_on_drop};
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct PqRatchetState {
@@ -163,4 +169,127 @@ pub enum V1Inner {
     Ct1Acknowledged(Receiving),
     #[prost(message, tag = "11")]
     Ct2Sampled(Chunked),
+}
+
+impl Zeroize for VersionNegotiation {
+    fn zeroize(&mut self) {
+        wipe(&mut self.auth_key);
+    }
+}
+
+impl Zeroize for Chain {
+    fn zeroize(&mut self) {
+        wipe(&mut self.next_root);
+        for link in &mut self.links {
+            link.send.iter_mut().for_each(Zeroize::zeroize);
+            link.recv.iter_mut().for_each(Zeroize::zeroize);
+        }
+    }
+}
+
+/// `next` is the chain key, `prev` the skipped keys.
+impl Zeroize for EpochDirection {
+    fn zeroize(&mut self) {
+        wipe(&mut self.next);
+        wipe(&mut self.prev);
+    }
+}
+
+impl Zeroize for Authenticator {
+    fn zeroize(&mut self) {
+        wipe(&mut self.root_key);
+        wipe(&mut self.mac_key);
+    }
+}
+
+/// Depending on the state, the fields hold the decapsulation key or the encapsulation state
+/// next to public values; all are wiped.
+impl Zeroize for Unchunked {
+    fn zeroize(&mut self) {
+        self.auth.iter_mut().for_each(Zeroize::zeroize);
+        wipe(&mut self.field3);
+        wipe(&mut self.field4);
+        wipe(&mut self.field5);
+    }
+}
+
+wipe_on_drop!(
+    VersionNegotiation,
+    Chain,
+    EpochDirection,
+    Authenticator,
+    Unchunked
+);
+
+#[cfg(test)]
+mod tests {
+    use zeroize::{Zeroize, ZeroizeOnDrop};
+
+    use super::*;
+
+    const SECRET: [u8; 4] = [0xA5; 4];
+
+    fn wiped_on_drop<T: ZeroizeOnDrop>() {}
+
+    #[test]
+    fn every_struct_holding_a_secret_wipes_it_on_drop() {
+        wiped_on_drop::<VersionNegotiation>();
+        wiped_on_drop::<Chain>();
+        wiped_on_drop::<EpochDirection>();
+        wiped_on_drop::<Authenticator>();
+        wiped_on_drop::<Unchunked>();
+    }
+
+    #[test]
+    fn zeroize_clears_every_secret_and_keeps_the_rest() {
+        let direction = || EpochDirection {
+            ctr: 3,
+            next: SECRET.to_vec(),
+            prev: SECRET.to_vec(),
+        };
+        let mut negotiation = VersionNegotiation {
+            auth_key: SECRET.to_vec(),
+            direction: 1,
+            min_version: 1,
+            chain_params: None,
+        };
+        let mut chain = Chain::default();
+        chain.current_epoch = 2;
+        chain.links = vec![Epoch {
+            send: Some(direction()),
+            recv: Some(direction()),
+        }];
+        chain.next_root = SECRET.to_vec();
+        let mut unchunked = Unchunked {
+            epoch: 4,
+            auth: Some(Authenticator {
+                root_key: SECRET.to_vec(),
+                mac_key: SECRET.to_vec(),
+            }),
+            field3: SECRET.to_vec(),
+            field4: SECRET.to_vec(),
+            field5: SECRET.to_vec(),
+        };
+
+        negotiation.zeroize();
+        chain.zeroize();
+        unchunked.zeroize();
+
+        assert!(negotiation.auth_key.is_empty());
+        assert_eq!((negotiation.direction, negotiation.min_version), (1, 1));
+        assert!(chain.next_root.is_empty());
+        assert_eq!(chain.current_epoch, 2);
+        for link in &chain.links {
+            for direction in [&link.send, &link.recv] {
+                let direction = direction.as_ref().unwrap();
+                assert_eq!(direction.ctr, 3);
+                assert!(direction.next.is_empty() && direction.prev.is_empty());
+            }
+        }
+        let auth = unchunked.auth.as_ref().unwrap();
+        assert!(auth.root_key.is_empty() && auth.mac_key.is_empty());
+        assert!(unchunked.field3.is_empty() && unchunked.field4.is_empty());
+        assert!(unchunked.field5.is_empty());
+        assert_eq!(unchunked.epoch, 4);
+    }
 }

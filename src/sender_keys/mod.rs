@@ -52,7 +52,40 @@ impl fmt::Display for DistributionId {
 
 #[cfg(test)]
 mod tests {
-    use super::DistributionId;
+    use rand::rng;
+
+    use super::state::SenderChainKey;
+    use super::{DistributionId, SenderKeyRecord};
+    use crate::curve::KeyPair;
+
+    #[test]
+    fn a_sender_key_record_wipes_on_drop_and_serializes_in_one_allocation() {
+        fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        wiped_on_drop::<SenderKeyRecord>();
+        let mut record = SenderKeyRecord::default();
+        for chain_id in 0..3 {
+            let signing = KeyPair::generate(&mut rng());
+            let chain_key = SenderChainKey {
+                iteration: 0,
+                seed: zeroize::Zeroizing::new([7; 32]),
+            };
+            record.add_state(
+                3,
+                chain_id,
+                &chain_key,
+                &signing.public_key,
+                Some(&signing.private_key),
+            );
+        }
+
+        let bytes = record.serialize();
+
+        assert_eq!(bytes.capacity(), bytes.len());
+        assert_eq!(
+            SenderKeyRecord::deserialize(&bytes).unwrap().serialize(),
+            bytes
+        );
+    }
 
     #[test]
     fn distribution_id_displays_as_a_hyphenated_uuid() {

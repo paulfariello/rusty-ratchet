@@ -82,6 +82,10 @@ Stricter than libsignal:
   group id or sender account (ADR 0024).
 - `SessionState` setters are crate-private and `promote_old_session` refuses a bad index
   (ADR 0022).
+- Stored keys: session records (root, chain, message and ratchet private keys, archived
+  sessions and the SPQR state), sender key records and the decoded pre key, signed pre key,
+  Kyber pre key and identity key pair records wipe their secrets on drop, as does sealed sender
+  v2's message key (ADR 0005, 0027).
 - zkgroup: the secret types ADR 0008 lists (master, profile and private keys, credential MACs,
   proof witnesses and nonces, SHO state) are wiped on drop, not `Copy`, and have a redacted or
   no `Debug` (ADR 0008, 0023); a presentation with two different unverified keys for one domain,
@@ -111,12 +115,12 @@ Kept as in libsignal, or weaker, which a caller must know:
   calls); the other calls bind and check nothing, and a message without it is accepted
   (ADR 0011). Sealed sender does not compare the certificate's key with the session's
   identity (ADR 0021).
-- Not wiped: the root, chain, message and ratchet private keys of session records and their SPQR
-  state (`pq_ratchet_state`: chain keys, skipped keys, ML-KEM decapsulation state); serialized
-  sender key records and the copies decoding and growth leave (a sender key state wipes its own
-  secrets on drop, ADR 0005); the serialized identity key pair, pre key, signed pre key and Kyber
-  pre key records; and sealed sender v2's message key, handled by value (`docs/omemo-crypto.md`);
-  zkgroup's wipe does not cover arithmetic temporaries (ADR 0008).
+- Not wiped: what `serialize()` returns (records, the identity key pair, `PrivateKey`) and the
+  bytes given to `deserialize`, which the caller wipes; the earlier value of a field an encoding
+  repeats; stack copies of fixed-size keys; the internal states of HMAC, HKDF, SHA-256 and AES
+  in the default build; curve25519-dalek, libcrux-ml-kem and zkgroup arithmetic temporaries;
+  decrypted plaintext, returned as a plain `Vec<u8>`; and whatever the OS swapped or dumped
+  before the wipe (ADR 0008, 0027).
 - Message backups: plaintext before the last chunk is released before the second MAC pass ends,
   so any error means discarding everything read (ADR 0015); `seal` needs a fresh random IV per
   archive (ADR 0022).

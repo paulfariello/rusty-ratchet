@@ -11,6 +11,7 @@ fn stored_session<P: Party, R: Party>(owner: &P, remote: &R) -> proto::SessionSt
     proto::RecordStructure::decode(snapshot.sessions[0].2.as_slice())
         .unwrap()
         .current_session
+        .take()
         .unwrap()
 }
 
