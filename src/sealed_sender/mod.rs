@@ -11,7 +11,10 @@ mod v2;
 
 use rand::{CryptoRng, Rng};
 
-pub use certificate::{SenderCertificate, SenderCertificateSigner, ServerCertificate, TrustRoots};
+pub use certificate::{
+    SenderCertificate, SenderCertificateSigner, ServerCertificate, TrustRoots,
+    ValidatedSenderCertificate,
+};
 pub use content::{ContentHint, ContentType, UnidentifiedSenderMessageContent};
 pub use service_id::{ServiceId, ServiceIdKind};
 pub use v1::sealed_sender_encrypt_from_usmc;
@@ -21,16 +24,20 @@ pub use v2::{
 };
 
 use crate::address::{DeviceId, PreKeyId, ProtocolAddress};
-use crate::cipher::{message_decrypt, message_encrypt};
+use crate::cipher::{
+    message_decrypt_with_local_address, message_encrypt_with_local_address, Decrypted,
+};
 use crate::error::{Error, Result};
 use crate::identity::IdentityKeyPair;
 use crate::message::CiphertextMessage;
+use crate::policy::ProtocolPolicy;
 use crate::store::CryptoStore;
 
 const V1_MAJOR: u8 = 1;
 const V2_MAJOR: u8 = 2;
 
-/// Opens the envelope only: the sender certificate is parsed but not validated.
+/// Opens the envelope only: the sender certificate is parsed but not validated, and its
+/// sender can be read only from [`SenderCertificate::validated`].
 /// Accepts v1 and v2 (as delivered to one recipient).
 pub fn sealed_sender_decrypt_to_usmc(
     ciphertext: &[u8],
@@ -47,7 +54,8 @@ pub fn sealed_sender_decrypt_to_usmc(
     }
 }
 
-/// Encrypts `plaintext` on the existing session with `destination`, then seals it with v1.
+/// Encrypts `plaintext` on the existing v3 session with `destination`, then seals it with v1:
+/// [`sealed_sender_encrypt_with_policy`] with [`ProtocolPolicy::V3Only`].
 pub fn sealed_sender_encrypt<S: CryptoStore, R: CryptoRng + Rng>(
     destination: &ProtocolAddress,
     sender_certificate: &SenderCertificate,
@@ -57,7 +65,39 @@ pub fn sealed_sender_encrypt<S: CryptoStore, R: CryptoRng + Rng>(
     store: &mut S,
     csprng: &mut R,
 ) -> Result<Vec<u8>> {
-    let message = message_encrypt(plaintext, destination, store)?;
+    sealed_sender_encrypt_with_policy(
+        destination,
+        sender_certificate,
+        plaintext,
+        content_hint,
+        group_id,
+        ProtocolPolicy::V3Only,
+        store,
+        csprng,
+    )
+}
+
+/// Encrypts `plaintext` on the existing session with `destination` under `policy`, then seals
+/// it with v1. A v4 pre key message binds the certificate's address as sender, as libsignal does.
+#[allow(clippy::too_many_arguments)]
+pub fn sealed_sender_encrypt_with_policy<S: CryptoStore, R: CryptoRng + Rng>(
+    destination: &ProtocolAddress,
+    sender_certificate: &SenderCertificate,
+    plaintext: &[u8],
+    content_hint: ContentHint,
+    group_id: Option<Vec<u8>>,
+    policy: ProtocolPolicy,
+    store: &mut S,
+    csprng: &mut R,
+) -> Result<Vec<u8>> {
+    let message = message_encrypt_with_local_address(
+        plaintext,
+        destination,
+        Some(&sender_certificate.own_address()),
+        store,
+        policy,
+        csprng,
+    )?;
     let their_identity = store
         .load_session(destination)?
         .as_ref()
@@ -88,6 +128,21 @@ pub struct LocalAddress {
     pub device_id: DeviceId,
 }
 
+impl LocalAddress {
+    /// Whether this very device sent the envelope: the same account, by uuid or by phone
+    /// number as libsignal checks, and the same device. The server echoes a device's own
+    /// sealed messages back to it; they must not be decrypted as coming from a peer.
+    pub fn is_sender(&self, sender: &ValidatedSenderCertificate) -> bool {
+        let same_account = sender.sender_uuid() == self.uuid
+            || matches!((sender.sender_e164(), &self.e164), (Some(a), Some(b)) if a == b);
+        same_account && sender.sender_device_id() == self.device_id
+    }
+
+    fn address(&self) -> ProtocolAddress {
+        ProtocolAddress::new(self.uuid.clone(), self.device_id)
+    }
+}
+
 #[derive(Debug)]
 pub struct SealedSenderDecryptionResult {
     pub sender_uuid: String,
@@ -100,9 +155,17 @@ pub struct SealedSenderDecryptionResult {
     pub used_pre_key: Option<PreKeyId>,
 }
 
-/// Opens the envelope, validates the sender certificate at `now_millis`, then decrypts
-/// the session message inside through `store`. Sender key and plaintext contents are
-/// refused: use [`sealed_sender_decrypt_to_usmc`] and validate the sender for those.
+/// What [`sealed_sender_decrypt_with_policy`] opened: the validated sender and the session
+/// message's plaintext with the pre keys it consumed.
+#[derive(Debug)]
+pub struct SealedSenderDecrypted {
+    pub sender: ValidatedSenderCertificate,
+    pub content_hint: ContentHint,
+    pub group_id: Option<Vec<u8>>,
+    pub decrypted: Decrypted,
+}
+
+/// [`sealed_sender_decrypt_with_policy`] with [`ProtocolPolicy::V3Only`].
 pub fn sealed_sender_decrypt<S: CryptoStore, R: CryptoRng + Rng>(
     ciphertext: &[u8],
     trust_roots: &TrustRoots,
@@ -111,14 +174,44 @@ pub fn sealed_sender_decrypt<S: CryptoStore, R: CryptoRng + Rng>(
     store: &mut S,
     csprng: &mut R,
 ) -> Result<SealedSenderDecryptionResult> {
+    let opened = sealed_sender_decrypt_with_policy(
+        ciphertext,
+        trust_roots,
+        now_millis,
+        local,
+        ProtocolPolicy::V3Only,
+        store,
+        csprng,
+    )?;
+    Ok(SealedSenderDecryptionResult {
+        sender_uuid: opened.sender.sender_uuid().to_string(),
+        sender_e164: opened.sender.sender_e164().map(str::to_string),
+        sender_device_id: opened.sender.sender_device_id(),
+        content_hint: opened.content_hint,
+        group_id: opened.group_id,
+        plaintext: opened.decrypted.plaintext,
+        used_pre_key: opened.decrypted.pre_key_id,
+    })
+}
+
+/// Opens the envelope, validates the sender certificate at `now_millis`, refuses envelopes
+/// this device sent itself, then decrypts the session message inside through `store` under
+/// `policy`, checking that a v4 pre key message names this device as recipient. Sender key
+/// and plaintext contents are refused: use [`sealed_sender_decrypt_to_usmc`] and
+/// [`SenderCertificate::validated`] for those.
+pub fn sealed_sender_decrypt_with_policy<S: CryptoStore, R: CryptoRng + Rng>(
+    ciphertext: &[u8],
+    trust_roots: &TrustRoots,
+    now_millis: u64,
+    local: &LocalAddress,
+    policy: ProtocolPolicy,
+    store: &mut S,
+    csprng: &mut R,
+) -> Result<SealedSenderDecrypted> {
     let our_identity = store.get_identity_key_pair()?;
     let content = sealed_sender_decrypt_to_usmc(ciphertext, &our_identity)?;
-    let sender = content.sender();
-    sender.validate(trust_roots, now_millis)?;
-
-    let same_account = sender.sender_uuid() == local.uuid
-        || matches!((sender.sender_e164(), &local.e164), (Some(a), Some(b)) if a == b);
-    if same_account && sender.sender_device_id() == local.device_id {
+    let sender = content.sender().validated(trust_roots, now_millis)?;
+    if local.is_sender(&sender) {
         return Err(Error::SealedSenderSelfSend);
     }
 
@@ -132,16 +225,20 @@ pub fn sealed_sender_decrypt<S: CryptoStore, R: CryptoRng + Rng>(
         }
     };
     let remote = ProtocolAddress::new(sender.sender_uuid().to_string(), sender.sender_device_id());
-    let (plaintext, used_pre_key) = message_decrypt(&message, &remote, store, csprng)?;
+    let decrypted = message_decrypt_with_local_address(
+        &message,
+        &remote,
+        Some(&local.address()),
+        store,
+        policy,
+        csprng,
+    )?;
 
-    Ok(SealedSenderDecryptionResult {
-        sender_uuid: sender.sender_uuid().to_string(),
-        sender_e164: sender.sender_e164().map(str::to_string),
-        sender_device_id: sender.sender_device_id(),
+    Ok(SealedSenderDecrypted {
         content_hint: content.content_hint(),
         group_id: content.group_id().map(<[u8]>::to_vec),
-        plaintext,
-        used_pre_key,
+        sender,
+        decrypted,
     })
 }
 

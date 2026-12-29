@@ -25,8 +25,9 @@ Implemented today:
   current Signal clients compute them
 - A `CryptoStore` trait for identity, session and pre-key persistence (see "Stores and errors")
 - Sealed sender (feature `sealed-sender`): server and sender certificates validated against
-  caller-configured trust roots, v1 envelopes, v2 multi-recipient messages (encrypt, fan-out
-  parsing, single-recipient decrypt)
+  caller-configured trust roots (the sender is read only from the `ValidatedSenderCertificate`
+  validation returns), v1 envelopes, v2 multi-recipient messages (encrypt, fan-out parsing,
+  single-recipient decrypt), and session conveniences under a `ProtocolPolicy` (ADR 0004, 0021)
 - Sender keys (feature `sender-keys`): distribution messages, signed group messages, records and a
   `SenderKeyStore` trait
 - `zkgroup` feature (`docs/zkgroup.md`): SHO and poksho proofs, zkcredential issuance and

@@ -220,7 +220,7 @@ pub(super) fn decrypt(
         .map_err(|_| malformed("bad v2 ciphertext"))?;
     let content = UnidentifiedSenderMessageContent::deserialize(&plaintext)?;
 
-    let sender = IdentityKey::new(*content.sender().key());
+    let sender = IdentityKey::new(*content.sender().unvalidated_key());
     let expected = authentication_tag(
         our_identity.private_key(),
         sender.public_key(),

@@ -177,7 +177,7 @@ pub(super) fn decrypt(
     if !bool::from(
         static_key_bytes
             .as_slice()
-            .ct_eq(&content.sender().key().serialize()),
+            .ct_eq(&content.sender().unvalidated_key().serialize()),
     ) {
         return Err(malformed(
             "sender certificate key does not match message key",
