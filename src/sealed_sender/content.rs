@@ -1,7 +1,10 @@
+use std::fmt;
+
 use prost::Message;
 
 use super::certificate::SenderCertificate;
 use super::proto;
+use super::Redacted;
 use crate::error::{Error, Result};
 
 /// What the sealed payload holds; values follow Signal's envelope types.
@@ -60,7 +63,8 @@ impl From<ContentHint> for u32 {
 }
 
 /// The plaintext inside a sealed sender envelope: who sent it and the sealed payload.
-#[derive(Clone, Debug)]
+/// `Debug` prints neither the sender's account, the group id nor the payload.
+#[derive(Clone)]
 pub struct UnidentifiedSenderMessageContent {
     content_type: ContentType,
     sender: SenderCertificate,
@@ -68,6 +72,18 @@ pub struct UnidentifiedSenderMessageContent {
     content_hint: ContentHint,
     group_id: Option<Vec<u8>>,
     serialized: Vec<u8>,
+}
+
+impl fmt::Debug for UnidentifiedSenderMessageContent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UnidentifiedSenderMessageContent")
+            .field("content_type", &self.content_type)
+            .field("sender", &self.sender)
+            .field("contents", &Redacted(&self.contents))
+            .field("content_hint", &self.content_hint)
+            .field("group_id", &self.group_id.as_deref().map(Redacted))
+            .finish_non_exhaustive()
+    }
 }
 
 impl UnidentifiedSenderMessageContent {

@@ -19,6 +19,13 @@ const RECIPIENT_UUID: &str = "0a1b2c3d-4e5f-4061-8273-94a5b6c7d8e9";
 const EXPIRATION: u64 = 1_900_000_000_000;
 const NOW: u64 = 1_800_000_000_000;
 
+fn aci(uuid: &str) -> crate::Aci {
+    match crate::ServiceId::parse_service_id_string(uuid) {
+        Some(crate::ServiceId::Aci(aci)) => aci,
+        _ => panic!("not an ACI: {uuid}"),
+    }
+}
+
 fn recent_public(key: &native::PublicKey) -> recent::PublicKey {
     recent::PublicKey::deserialize(&key.serialize()).unwrap()
 }
@@ -79,8 +86,8 @@ impl Authority {
     }
 
     fn issue(&self, uuid: &str, key: native::PublicKey, device: u32) -> SenderCertificate {
-        SenderCertificate::new(
-            uuid.to_string(),
+        SenderCertificate::issue(
+            aci(uuid),
             None,
             key,
             device.into(),
@@ -262,6 +269,162 @@ mod certificates {
             .validated(&roots.with_known_server_certificate(known), NOW)
             .unwrap();
         assert_eq!(sender.sender_uuid(), oracle.sender_uuid().unwrap());
+    }
+
+    mod beyond_the_oracle {
+        use super::*;
+        use crate::sealed_sender::tests_support::{
+            certificate_data, encoded_sender_uuid, encoded_signer_id,
+            sign_encoded_sender_certificate, sign_sender_certificate,
+        };
+        use crate::Aci;
+
+        const TEST_SERVER_CERTIFICATE_ID: u32 = 0x7357_C357;
+        const OTHER_BYTES: [u8; 16] = [0x5a; 16];
+        const OTHER_UUID: &str = "5a5a5a5a-5a5a-5a5a-5a5a-5a5a5a5a5a5a";
+
+        /// The oracle's built in test server certificate: the all 0xFF server key, signed
+        /// by the all zero trust root.
+        fn test_server() -> (native::PrivateKey, native::PrivateKey) {
+            (
+                native::PrivateKey::deserialize(&[0u8; 32]).unwrap(),
+                native::PrivateKey::deserialize(&[0xffu8; 32]).unwrap(),
+            )
+        }
+
+        fn oracle_sender(serialized: &[u8]) -> String {
+            let (root, _) = test_server();
+            let oracle = recent::SenderCertificate::deserialize(serialized).unwrap();
+            assert!(oracle
+                .validate(
+                    &recent_public(&root.public_key()),
+                    recent::Timestamp::from_epoch_millis(NOW)
+                )
+                .unwrap());
+            oracle.sender_uuid().unwrap().to_string()
+        }
+
+        fn referencing_data(uuid: Option<&str>, bytes: Option<[u8; 16]>) -> Vec<u8> {
+            let key = native::KeyPair::generate(&mut rng()).public_key;
+            let (_, server) = test_server();
+            let mut data = certificate_data(&sign_sender_certificate(
+                &server,
+                None,
+                None,
+                key,
+                1,
+                EXPIRATION,
+                TEST_SERVER_CERTIFICATE_ID,
+            ));
+            data.extend(encoded_sender_uuid(uuid, bytes));
+            data
+        }
+
+        fn signed(data: Vec<u8>) -> Vec<u8> {
+            sign_encoded_sender_certificate(&test_server().1, data)
+        }
+
+        #[test]
+        fn the_oracle_takes_the_last_of_two_senders_where_we_refuse_both() {
+            let mut data = referencing_data(Some(SENDER_UUID), None);
+            data.extend(encoded_sender_uuid(None, Some(OTHER_BYTES)));
+            let serialized = signed(data);
+            assert_eq!(oracle_sender(&serialized), OTHER_UUID);
+            assert!(matches!(
+                SenderCertificate::deserialize(&serialized),
+                Err(native::Error::InvalidCertificate(
+                    "more than one sender uuid"
+                ))
+            ));
+        }
+
+        #[test]
+        fn the_oracle_takes_the_last_of_two_signers_where_we_refuse_both() {
+            let authority = Authority::new();
+            let embedded = authority.issue(SENDER_UUID, authority.server.public_key, 1);
+            let mut data = certificate_data(embedded.serialized());
+            data.extend(encoded_signer_id(TEST_SERVER_CERTIFICATE_ID));
+            let serialized = signed(data);
+            assert_eq!(oracle_sender(&serialized), SENDER_UUID);
+            assert!(matches!(
+                SenderCertificate::deserialize(&serialized),
+                Err(native::Error::InvalidCertificate("more than one signer"))
+            ));
+        }
+
+        #[test]
+        fn the_oracle_accepts_any_sender_string_where_we_want_an_aci() {
+            for text in ["not a uuid", "PNI:1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9"] {
+                let serialized = signed(referencing_data(Some(text), None));
+                assert_eq!(oracle_sender(&serialized), text);
+                assert!(matches!(
+                    SenderCertificate::deserialize(&serialized),
+                    Err(native::Error::InvalidCertificate("bad sender uuid"))
+                ));
+            }
+        }
+
+        /// The oracle keeps the string as sent, so one account could have two session
+        /// addresses; we name it by its lowercase form whatever the wire form.
+        #[test]
+        fn an_upper_case_sender_is_one_account_here_and_another_in_the_oracle() {
+            let (root, server) = test_server();
+            let known = ServerCertificate::new(
+                TEST_SERVER_CERTIFICATE_ID,
+                server.public_key(),
+                &root,
+                &mut rng(),
+            );
+            let roots =
+                TrustRoots::new(vec![root.public_key()]).with_known_server_certificate(known);
+            let upper = signed(referencing_data(Some(&SENDER_UUID.to_uppercase()), None));
+            let bytes = signed(referencing_data(
+                None,
+                Some(
+                    crate::ServiceId::parse_service_id_string(SENDER_UUID)
+                        .unwrap()
+                        .uuid_bytes(),
+                ),
+            ));
+            assert_eq!(oracle_sender(&upper), SENDER_UUID.to_uppercase());
+            assert_eq!(oracle_sender(&bytes), SENDER_UUID);
+            for serialized in [upper, bytes] {
+                let sender = SenderCertificate::deserialize(&serialized)
+                    .unwrap()
+                    .validated(&roots, NOW)
+                    .unwrap();
+                assert_eq!(sender.sender_uuid(), SENDER_UUID);
+                assert_eq!(
+                    crate::ServiceId::from(sender.sender_aci()).service_id_string(),
+                    SENDER_UUID
+                );
+            }
+        }
+
+        #[test]
+        fn a_certificate_issued_for_an_aci_names_it_in_the_oracle() {
+            let authority = Authority::new();
+            let aci = Aci::from_uuid_bytes(OTHER_BYTES);
+            let issued = SenderCertificate::issue(
+                aci,
+                None,
+                authority.server.public_key,
+                4.into(),
+                EXPIRATION,
+                authority.server_certificate.clone(),
+                &authority.server.private_key,
+                &mut rng(),
+            )
+            .unwrap();
+            let oracle = recent::SenderCertificate::deserialize(issued.serialized()).unwrap();
+            assert!(oracle
+                .validate(
+                    &recent_public(&authority.root.public_key),
+                    recent::Timestamp::from_epoch_millis(NOW)
+                )
+                .unwrap());
+            assert_eq!(oracle.sender_uuid().unwrap(), OTHER_UUID);
+        }
     }
 
     #[test]
@@ -637,11 +800,7 @@ mod full_flow {
     }
 
     fn local(party: &Native) -> LocalAddress {
-        LocalAddress {
-            uuid: party.name.clone(),
-            e164: None,
-            device_id: party.device.into(),
-        }
+        LocalAddress::new(aci(&party.name), None, party.device.into())
     }
 
     fn native_certificate(authority: &Authority, party: &Native) -> SenderCertificate {
@@ -767,11 +926,7 @@ mod pq_full_flow {
 
     fn local(party: &impl Peer) -> LocalAddress {
         let (uuid, device) = party.address();
-        LocalAddress {
-            uuid,
-            e164: None,
-            device_id: device.into(),
-        }
+        LocalAddress::new(aci(&uuid), None, device.into())
     }
 
     fn native_certificate(authority: &Authority, party: &PqNative) -> SenderCertificate {
@@ -1139,11 +1294,7 @@ mod v3_in_recent_envelopes {
     use native::ProtocolPolicy::{PqRequired, V3Only};
 
     fn bob_local() -> LocalAddress {
-        LocalAddress {
-            uuid: RECIPIENT_UUID.to_string(),
-            e164: None,
-            device_id: 2.into(),
-        }
+        LocalAddress::new(aci(RECIPIENT_UUID), None, 2.into())
     }
 
     #[test]
@@ -1443,11 +1594,7 @@ mod hostile {
     }
 
     fn bob_local() -> LocalAddress {
-        LocalAddress {
-            uuid: RECIPIENT_UUID.to_string(),
-            e164: None,
-            device_id: 2.into(),
-        }
+        LocalAddress::new(aci(RECIPIENT_UUID), None, 2.into())
     }
 
     fn open(
@@ -1517,11 +1664,7 @@ mod hostile {
         let certificate = alice_certificate(&pair);
         let sealed = seal(&mut pair, &certificate);
         let roots = pair.authority.trust_roots();
-        let same_device = LocalAddress {
-            uuid: SENDER_UUID.to_string(),
-            e164: None,
-            device_id: 1.into(),
-        };
+        let same_device = LocalAddress::new(aci(SENDER_UUID), None, 1.into());
         assert!(matches!(
             open(&mut pair, &sealed, &roots, NOW, &same_device),
             Err(Error::SealedSenderSelfSend)
@@ -1541,8 +1684,8 @@ mod hostile {
         use crate::sealed_sender::sealed_sender_decrypt_with_policy;
         let mut pair = pair();
         let identity = pair.alice.store.get_identity_key_pair().unwrap();
-        let certificate = SenderCertificate::new(
-            SENDER_UUID.to_string(),
+        let certificate = SenderCertificate::issue(
+            aci(SENDER_UUID),
             Some("+15550000001".to_string()),
             *identity.public_key(),
             1.into(),
@@ -1555,11 +1698,11 @@ mod hostile {
         let sealed = seal(&mut pair, &certificate);
         let roots = pair.authority.trust_roots();
         let before = bob_state(&pair);
-        let same_number = LocalAddress {
-            uuid: RECIPIENT_UUID.to_string(),
-            e164: Some("+15550000001".to_string()),
-            device_id: 1.into(),
-        };
+        let same_number = LocalAddress::new(
+            aci(RECIPIENT_UUID),
+            Some("+15550000001".to_string()),
+            1.into(),
+        );
         for policy in [
             native::ProtocolPolicy::V3Only,
             native::ProtocolPolicy::PqRequired,
@@ -1584,8 +1727,8 @@ mod hostile {
     fn the_local_address_recognises_only_its_own_device() {
         let authority = Authority::new();
         let key = native::KeyPair::generate(&mut rng()).public_key;
-        let certificate = SenderCertificate::new(
-            SENDER_UUID.to_string(),
+        let certificate = SenderCertificate::issue(
+            aci(SENDER_UUID),
             Some("+15550000001".to_string()),
             key,
             1.into(),
@@ -1598,10 +1741,8 @@ mod hostile {
         let sender = certificate
             .validated(&authority.trust_roots(), NOW)
             .unwrap();
-        let local = |uuid: &str, e164: Option<&str>, device: u32| LocalAddress {
-            uuid: uuid.to_string(),
-            e164: e164.map(str::to_string),
-            device_id: device.into(),
+        let local = |uuid: &str, e164: Option<&str>, device: u32| {
+            LocalAddress::new(aci(uuid), e164.map(str::to_string), device.into())
         };
         assert!(local(SENDER_UUID, None, 1).is_sender(&sender));
         assert!(local(RECIPIENT_UUID, Some("+15550000001"), 1).is_sender(&sender));
@@ -1620,8 +1761,8 @@ mod hostile {
         let mut pair = pair();
         let identity = pair.alice.store.get_identity_key_pair().unwrap();
         let impostor = Authority::new();
-        let forged = SenderCertificate::new(
-            SENDER_UUID.to_string(),
+        let forged = SenderCertificate::issue(
+            aci(SENDER_UUID),
             None,
             *identity.public_key(),
             1.into(),

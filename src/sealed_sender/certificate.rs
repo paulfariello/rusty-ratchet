@@ -1,19 +1,32 @@
 use std::convert::TryFrom;
+use std::fmt;
 
 use prost::Message;
 use rand::{CryptoRng, Rng};
 use subtle::Choice;
 
 use super::proto;
-use super::service_id::format_uuid;
 use crate::address::{DeviceId, ProtocolAddress};
 use crate::curve::{PrivateKey, PublicKey};
 use crate::error::{Error, Result};
+use crate::{Aci, ServiceId};
 
 const MAX_DEVICE_ID: u32 = 127;
 
 fn malformed(what: &'static str) -> Error {
     Error::InvalidCertificate(what)
+}
+
+/// Only the hyphenated form, in either case, as libsignal parses service ids.
+fn parse_aci(text: &str) -> Option<Aci> {
+    match ServiceId::parse_service_id_string(text)? {
+        ServiceId::Aci(aci) => Some(aci),
+        ServiceId::Pni(_) => None,
+    }
+}
+
+fn canonical(aci: Aci) -> String {
+    ServiceId::from(aci).service_id_string()
 }
 
 /// The service's intermediate key, signed by a trust root.
@@ -156,10 +169,15 @@ pub enum SenderCertificateSigner {
 }
 
 /// Binds a sender's identity key to their account and device until `expiration`.
-#[derive(Clone, Debug)]
+///
+/// The sender is an ACI whatever its wire form (a uuid string in either case, or 16 bytes),
+/// and a certificate naming two senders or two signers is refused. `Debug` prints the
+/// signer, device and expiration, never the sender's account, number or key.
+#[derive(Clone)]
 pub struct SenderCertificate {
     signer: SenderCertificateSigner,
     key: PublicKey,
+    sender: Aci,
     sender_uuid: String,
     sender_e164: Option<String>,
     sender_device_id: DeviceId,
@@ -169,7 +187,23 @@ pub struct SenderCertificate {
     serialized: Vec<u8>,
 }
 
+impl fmt::Debug for SenderCertificate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SenderCertificate")
+            .field("signer", &self.signer)
+            .field("sender_device_id", &self.sender_device_id)
+            .field("expiration", &self.expiration)
+            .finish_non_exhaustive()
+    }
+}
+
 impl SenderCertificate {
+    /// [`Self::issue`] for a sender given as text: a hyphenated uuid, in either case, which is
+    /// written in lowercase. Anything else is `InvalidArgument`.
+    #[deprecated(
+        since = "0.1.1",
+        note = "use `issue`, which takes the sender as an `Aci`"
+    )]
     #[allow(clippy::too_many_arguments)]
     pub fn new<R: CryptoRng + Rng>(
         sender_uuid: String,
@@ -181,9 +215,37 @@ impl SenderCertificate {
         signer_key: &PrivateKey,
         csprng: &mut R,
     ) -> Result<Self> {
+        let sender =
+            parse_aci(&sender_uuid).ok_or(Error::InvalidArgument("sender uuid is not an ACI"))?;
+        Self::issue(
+            sender,
+            sender_e164,
+            key,
+            sender_device_id,
+            expiration,
+            signer,
+            signer_key,
+            csprng,
+        )
+    }
+
+    /// Issues a certificate for `sender`, written as a lowercase uuid string as Signal's
+    /// server does, embedding `signer`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn issue<R: CryptoRng + Rng>(
+        sender: Aci,
+        sender_e164: Option<String>,
+        key: PublicKey,
+        sender_device_id: DeviceId,
+        expiration: u64,
+        signer: ServerCertificate,
+        signer_key: &PrivateKey,
+        csprng: &mut R,
+    ) -> Result<Self> {
         if !(1..=MAX_DEVICE_ID).contains(&u32::from(sender_device_id)) {
             return Err(Error::InvalidArgument("device id out of range"));
         }
+        let sender_uuid = canonical(sender);
         let certificate = proto::SenderCertificateData {
             sender_e164: sender_e164.clone(),
             sender_uuid: Some(proto::SenderUuid::UuidString(sender_uuid.clone())),
@@ -204,6 +266,7 @@ impl SenderCertificate {
         Ok(Self {
             signer: SenderCertificateSigner::Embedded(signer),
             key,
+            sender,
             sender_uuid,
             sender_e164,
             sender_device_id,
@@ -225,6 +288,14 @@ impl SenderCertificate {
             .ok_or_else(|| malformed("missing sender certificate signature"))?;
         let data = proto::SenderCertificateData::decode(certificate.as_slice())
             .map_err(|_| malformed("bad sender certificate encoding"))?;
+        let oneofs = proto::SenderCertificateOneofs::decode(certificate.as_slice())
+            .map_err(|_| malformed("bad sender certificate encoding"))?;
+        if oneofs.uuid_strings.len() + oneofs.uuid_bytes.len() > 1 {
+            return Err(malformed("more than one sender uuid"));
+        }
+        if oneofs.signer_certificates.len() + oneofs.signer_ids.len() > 1 {
+            return Err(malformed("more than one signer"));
+        }
 
         let sender_device_id = data
             .sender_device
@@ -240,13 +311,15 @@ impl SenderCertificate {
             }
             proto::Signer::Id(id) => SenderCertificateSigner::Reference(id),
         };
-        let sender_uuid = match data
+        let sender = match data
             .sender_uuid
             .ok_or_else(|| malformed("missing sender uuid"))?
         {
-            proto::SenderUuid::UuidString(text) => text,
-            proto::SenderUuid::UuidBytes(raw) => format_uuid(
-                &<[u8; 16]>::try_from(raw.as_slice())
+            proto::SenderUuid::UuidString(text) => {
+                parse_aci(&text).ok_or_else(|| malformed("bad sender uuid"))?
+            }
+            proto::SenderUuid::UuidBytes(raw) => Aci::from_uuid_bytes(
+                <[u8; 16]>::try_from(raw.as_slice())
                     .map_err(|_| malformed("bad sender uuid length"))?,
             ),
         };
@@ -259,7 +332,8 @@ impl SenderCertificate {
         Ok(Self {
             signer,
             key,
-            sender_uuid,
+            sender,
+            sender_uuid: canonical(sender),
             sender_e164: data.sender_e164,
             sender_device_id,
             expiration,
@@ -408,12 +482,28 @@ impl SenderCertificate {
 ///     Ok(validated.sender_uuid().to_string())
 /// }
 /// ```
-#[derive(Clone, Debug)]
+///
+/// Like the certificate's, its `Debug` names no sender.
+#[derive(Clone)]
 pub struct ValidatedSenderCertificate {
     certificate: SenderCertificate,
 }
 
+impl fmt::Debug for ValidatedSenderCertificate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ValidatedSenderCertificate")
+            .field("certificate", &self.certificate)
+            .finish()
+    }
+}
+
 impl ValidatedSenderCertificate {
+    pub fn sender_aci(&self) -> Aci {
+        self.certificate.sender
+    }
+
+    /// The sender's ACI as a lowercase hyphenated uuid, whatever the certificate's wire form:
+    /// the name of its [`ProtocolAddress`].
     pub fn sender_uuid(&self) -> &str {
         &self.certificate.sender_uuid
     }
@@ -442,6 +532,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::curve::KeyPair;
+    use crate::Aci;
 
     pub(crate) const SENDER_UUID: &str = "9d0652a3-dcc3-4d11-975f-74d61598733f";
     pub(crate) const EXPIRATION: u64 = 1_800_000_000_000;
@@ -471,8 +562,8 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn issue(&self, key: PublicKey, device: u32) -> SenderCertificate {
-            SenderCertificate::new(
-                SENDER_UUID.to_string(),
+            SenderCertificate::issue(
+                parse_aci(SENDER_UUID).unwrap(),
                 Some("+15550000001".to_string()),
                 key,
                 device.into(),
@@ -486,7 +577,11 @@ pub(crate) mod tests {
 
         /// Signs arbitrary certificate data with the server key, to build what `new` refuses to.
         pub(crate) fn sign_raw(&self, data: proto::SenderCertificateData) -> Vec<u8> {
-            let certificate = data.encode_to_vec();
+            self.sign_encoded(data.encode_to_vec())
+        }
+
+        /// Signs encoded certificate data, which may repeat fields prost would merge.
+        pub(crate) fn sign_encoded(&self, certificate: Vec<u8>) -> Vec<u8> {
             let signature = self
                 .server
                 .private_key
@@ -600,8 +695,8 @@ pub(crate) mod tests {
     fn certificate_signed_by_another_server_key_is_rejected() {
         let authority = Authority::new(7);
         let impostor = Authority::new(7);
-        let forged = SenderCertificate::new(
-            SENDER_UUID.to_string(),
+        let forged = SenderCertificate::issue(
+            sender_aci(),
             None,
             sender_key(),
             1.into(),
@@ -712,11 +807,225 @@ pub(crate) mod tests {
         }
     }
 
+    const SENDER_BYTES: [u8; 16] = [
+        0x9d, 0x06, 0x52, 0xa3, 0xdc, 0xc3, 0x4d, 0x11, 0x97, 0x5f, 0x74, 0xd6, 0x15, 0x98, 0x73,
+        0x3f,
+    ];
+
+    fn sender_aci() -> Aci {
+        Aci::from_uuid_bytes(SENDER_BYTES)
+    }
+
+    fn only_uuid(uuid: proto::SenderUuid) -> Vec<u8> {
+        proto::SenderCertificateData {
+            sender_uuid: Some(uuid),
+            ..Default::default()
+        }
+        .encode_to_vec()
+    }
+
+    fn only_signer(signer: proto::Signer) -> Vec<u8> {
+        proto::SenderCertificateData {
+            signer: Some(signer),
+            ..Default::default()
+        }
+        .encode_to_vec()
+    }
+
+    #[test]
+    fn certificate_issued_for_an_aci_round_trips_in_its_string_form() {
+        let authority = Authority::new(7);
+        let issued = SenderCertificate::issue(
+            sender_aci(),
+            None,
+            sender_key(),
+            2.into(),
+            EXPIRATION,
+            authority.server_certificate.clone(),
+            &authority.server.private_key,
+            &mut rng(),
+        )
+        .unwrap();
+        let outer = proto::SenderCertificate::decode(issued.serialized()).unwrap();
+        let data =
+            proto::SenderCertificateData::decode(outer.certificate.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            data.sender_uuid,
+            Some(proto::SenderUuid::UuidString(SENDER_UUID.to_string()))
+        );
+        let sender = SenderCertificate::deserialize(issued.serialized())
+            .unwrap()
+            .validated(&authority.trust_roots(), 0)
+            .unwrap();
+        assert_eq!(sender.sender_aci(), sender_aci());
+        assert_eq!(sender.sender_uuid(), SENDER_UUID);
+    }
+
+    #[test]
+    fn every_wire_form_of_a_uuid_names_one_canonical_sender() {
+        let authority = Authority::new(7);
+        let key = sender_key();
+        for uuid in [
+            proto::SenderUuid::UuidString(SENDER_UUID.to_string()),
+            proto::SenderUuid::UuidString(SENDER_UUID.to_uppercase()),
+            proto::SenderUuid::UuidBytes(SENDER_BYTES.to_vec()),
+        ] {
+            let mut data = authority.raw_data(key);
+            data.sender_uuid = Some(uuid.clone());
+            let sender = SenderCertificate::deserialize(&authority.sign_raw(data))
+                .unwrap()
+                .validated(&authority.trust_roots(), 0)
+                .unwrap();
+            assert_eq!(sender.sender_aci(), sender_aci(), "{uuid:?}");
+            assert_eq!(sender.sender_uuid(), SENDER_UUID, "{uuid:?}");
+        }
+    }
+
+    #[test]
+    fn a_sender_that_is_not_an_aci_is_refused() {
+        let authority = Authority::new(7);
+        let key = sender_key();
+        for text in [
+            "not a uuid".to_string(),
+            SENDER_UUID.replace('-', ""),
+            format!("PNI:{SENDER_UUID}"),
+            format!("ACI:{SENDER_UUID}"),
+            format!("{{{SENDER_UUID}}}"),
+        ] {
+            let mut data = authority.raw_data(key);
+            data.sender_uuid = Some(proto::SenderUuid::UuidString(text.clone()));
+            assert!(
+                matches!(
+                    SenderCertificate::deserialize(&authority.sign_raw(data)),
+                    Err(Error::InvalidCertificate("bad sender uuid"))
+                ),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn the_string_constructor_refuses_what_is_not_an_aci_and_canonicalizes_the_rest() {
+        let authority = Authority::new(7);
+        let issue = |uuid: &str| {
+            SenderCertificate::new(
+                uuid.to_string(),
+                None,
+                sender_key(),
+                1.into(),
+                EXPIRATION,
+                authority.server_certificate.clone(),
+                &authority.server.private_key,
+                &mut rng(),
+            )
+        };
+        assert!(matches!(
+            issue("someone"),
+            Err(Error::InvalidArgument("sender uuid is not an ACI"))
+        ));
+        let upper = issue(&SENDER_UUID.to_uppercase()).unwrap();
+        assert_eq!(upper.sender_uuid(), SENDER_UUID);
+        assert_eq!(
+            SenderCertificate::deserialize(upper.serialized())
+                .unwrap()
+                .sender_uuid(),
+            SENDER_UUID
+        );
+    }
+
+    #[test]
+    fn a_certificate_naming_its_sender_twice_is_refused() {
+        let authority = Authority::new(7);
+        let key = sender_key();
+        let other = "0a1b2c3d-4e5f-4061-8273-94a5b6c7d8e9";
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            (
+                "string then bytes",
+                only_uuid(proto::SenderUuid::UuidBytes([0x11; 16].to_vec())),
+            ),
+            (
+                "string then string",
+                only_uuid(proto::SenderUuid::UuidString(other.to_string())),
+            ),
+            (
+                "the same string twice",
+                only_uuid(proto::SenderUuid::UuidString(SENDER_UUID.to_string())),
+            ),
+        ];
+        for (name, extra) in cases {
+            let mut encoded = authority.raw_data(key).encode_to_vec();
+            encoded.extend(extra);
+            assert!(
+                matches!(
+                    SenderCertificate::deserialize(&authority.sign_encoded(encoded)),
+                    Err(Error::InvalidCertificate("more than one sender uuid"))
+                ),
+                "{name}"
+            );
+        }
+        let mut bytes_first = only_uuid(proto::SenderUuid::UuidBytes(SENDER_BYTES.to_vec()));
+        bytes_first.extend(authority.raw_data(key).encode_to_vec());
+        assert!(SenderCertificate::deserialize(&authority.sign_encoded(bytes_first)).is_err());
+    }
+
+    #[test]
+    fn a_certificate_naming_its_signer_twice_is_refused() {
+        let authority = Authority::new(7);
+        let key = sender_key();
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            ("certificate then id", only_signer(proto::Signer::Id(7))),
+            (
+                "certificate twice",
+                only_signer(proto::Signer::Certificate(
+                    Authority::new(7).server_certificate.serialized.clone(),
+                )),
+            ),
+        ];
+        for (name, extra) in cases {
+            let mut encoded = authority.raw_data(key).encode_to_vec();
+            encoded.extend(extra);
+            assert!(
+                matches!(
+                    SenderCertificate::deserialize(&authority.sign_encoded(encoded)),
+                    Err(Error::InvalidCertificate("more than one signer"))
+                ),
+                "{name}"
+            );
+        }
+        let mut id_twice = authority.raw_data(key);
+        id_twice.signer = Some(proto::Signer::Id(7));
+        let mut encoded = id_twice.encode_to_vec();
+        encoded.extend(only_signer(proto::Signer::Id(8)));
+        assert!(matches!(
+            SenderCertificate::deserialize(&authority.sign_encoded(encoded)),
+            Err(Error::InvalidCertificate("more than one signer"))
+        ));
+    }
+
+    #[test]
+    fn debug_output_names_no_sender() {
+        let authority = Authority::new(7);
+        let key = sender_key();
+        let certificate = authority.issue(key, 3);
+        let validated = certificate.validated(&authority.trust_roots(), 0).unwrap();
+        for printed in [format!("{certificate:?}"), format!("{validated:?}")] {
+            assert!(!printed.contains(SENDER_UUID), "{printed}");
+            assert!(!printed.contains("15550000001"), "{printed}");
+            assert!(!printed.contains(&format!("{key:?}")), "{printed}");
+            assert!(
+                !printed.contains(&format!("{:?}", key.serialize())),
+                "{printed}"
+            );
+            assert!(printed.contains("expiration"), "{printed}");
+        }
+    }
+
     #[test]
     fn device_id_out_of_range_is_refused_when_issuing() {
         let authority = Authority::new(7);
-        let result = SenderCertificate::new(
-            SENDER_UUID.to_string(),
+        let result = SenderCertificate::issue(
+            sender_aci(),
             None,
             sender_key(),
             0.into(),
