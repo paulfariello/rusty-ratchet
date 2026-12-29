@@ -32,8 +32,8 @@ who they are.
 Keep the wire layout, every domain-separation label and the order and names of poksho
 statement equations byte-identical to libsignal: those are the protocol. Everything else (types,
 helpers, control flow) is ours; read libsignal's source to learn the protocol, never transliterate
-it. Builder misuse (unsupported attribute counts, one key ID bound to two keys) returns
-`Error::Usage` instead of panicking.
+it. Builder misuse (unsupported attribute counts, one key ID bound to two keys, verified or
+not) returns `Error::Usage` instead of panicking (ADR 0017 for the unverified case).
 
 ## Group send endorsements
 
@@ -50,8 +50,9 @@ let header = base64(token.serialize());
 ```
 
 `receive` rejects expirations that are not day-aligned or not between two hours and seven days
-away. Store the per-member endorsements and the expiration (`GroupSendEndorsements::new` rebuilds
-them) and fetch new ones before `expiration()`. The server side (`EndorsementRootKeyPair`,
+away. A token needs at least one recipient: `full_token_for` and `GroupSendFullToken::verify`
+refuse an empty set (ADR 0017). Store the per-member endorsements and the expiration
+(`GroupSendEndorsements::new` rebuilds them) and fetch new ones before `expiration()`. The server side (`EndorsementRootKeyPair`,
 `GroupSendDerivedKeyPair::for_expiration`, `issue`, `GroupSendFullToken::verify`) is there for
 test servers.
 
