@@ -80,7 +80,8 @@ test servers.
   and asserts both verdicts: ciphertexts and endorsements with the identity point,
   presentations with altered redemption or expiration times and times just outside their
   windows, presentations with swapped ciphertexts or ciphertexts borrowed from another account
-  or group, and empty endorsement sets (refused here, a panic in libsignal).
+  or group, empty endorsement sets (refused here, a panic in libsignal) and profile key
+  version hex.
 
 ```sh
 cargo test --features zkgroup

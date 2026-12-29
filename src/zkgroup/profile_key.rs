@@ -64,15 +64,23 @@ impl ProfileKeyVersion {
         self.bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
+    /// Exactly 64 hex digits of either case, as libsignal parses them. `u8::from_str_radix`
+    /// would also take a sign, so one version would have several encodings.
     pub fn from_hex(hex: &str) -> Result<Self> {
         let invalid = Error::Deserialization("ProfileKeyVersion");
-        if hex.len() != 2 * PROFILE_KEY_VERSION_LEN || !hex.is_ascii() {
+        let digit = |c: u8| match c {
+            b'0'..=b'9' => Ok(c - b'0'),
+            b'a'..=b'f' => Ok(c - b'a' + 10),
+            b'A'..=b'F' => Ok(c - b'A' + 10),
+            _ => Err(invalid),
+        };
+        if hex.len() != 2 * PROFILE_KEY_VERSION_LEN {
             return Err(invalid);
         }
+        let (pairs, _) = hex.as_bytes().as_chunks::<2>();
         let mut bytes = [0; PROFILE_KEY_VERSION_LEN];
-        for (byte, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks(2)) {
-            let pair = std::str::from_utf8(pair).map_err(|_| invalid)?;
-            *byte = u8::from_str_radix(pair, 16).map_err(|_| invalid)?;
+        for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
+            *byte = (digit(*high)? << 4) | digit(*low)?;
         }
         Ok(Self { bytes })
     }
@@ -149,6 +157,34 @@ mod tests {
         }
         assert!(ProfileKeyVersion::from_hex(&"zz".repeat(32)).is_err());
         assert!(ProfileKeyVersion::from_hex("00").is_err());
+    }
+
+    #[test]
+    fn version_hex_is_exactly_sixty_four_digits_of_either_case() {
+        let lower = "540169ba2813a4d92326faec4a07de372db4319ab3bb812827019fc8a771a38f";
+        let version = ProfileKeyVersion::from_hex(lower).unwrap();
+        assert_eq!(
+            ProfileKeyVersion::from_hex(&lower.to_ascii_uppercase()),
+            Ok(version)
+        );
+        let mixed = format!("{}{}", &lower[..32], lower[32..].to_ascii_uppercase());
+        assert_eq!(ProfileKeyVersion::from_hex(&mixed), Ok(version));
+        for hostile in [
+            "+f".repeat(32),
+            "-0".repeat(32),
+            " f".repeat(32),
+            format!("+{}", &lower[1..]),
+            format!("{}g", &lower[..63]),
+            format!("0x{}", &lower[2..]),
+            lower[..62].to_string(),
+            format!("{lower}00"),
+            String::new(),
+        ] {
+            assert!(
+                ProfileKeyVersion::from_hex(&hostile).is_err(),
+                "{hostile:?}"
+            );
+        }
     }
 
     #[test]

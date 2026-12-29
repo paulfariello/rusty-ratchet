@@ -17,7 +17,7 @@ use crate::zkgroup::{
     AuthCredentialPresentation, EndorsementRootKeyPair, ExpiringProfileKeyCredentialPresentation,
     GroupSecretParams, GroupSendDerivedKeyPair, GroupSendEndorsement,
     GroupSendEndorsementsResponse, GroupSendFullToken, ProfileKey, ProfileKeyCiphertext,
-    ServerPublicParams, ServerSecretParams, Timestamp, UuidCiphertext,
+    ProfileKeyVersion, ServerPublicParams, ServerSecretParams, Timestamp, UuidCiphertext,
 };
 use crate::{Aci, Pni, ServiceId};
 use ::zkgroup::auth::AnyAuthCredentialPresentation;
@@ -611,4 +611,51 @@ fn empty_endorsement_sets_are_refused_where_zkgroup_panics() {
         )
     }))
     .is_err());
+}
+
+#[test]
+fn profile_key_versions_parse_exactly_the_hex_zkgroup_parses() {
+    let version = ProfileKey::create(rng().random())
+        .version(random_aci())
+        .hex();
+    let mixed: String = version
+        .chars()
+        .enumerate()
+        .map(|(i, c)| {
+            if i % 3 == 0 {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            }
+        })
+        .collect();
+    let mut cases = vec![
+        version.clone(),
+        version.to_ascii_uppercase(),
+        mixed,
+        "+f".repeat(32),
+        "-0".repeat(32),
+        " f".repeat(32),
+        "f ".repeat(32),
+        format!("+{}", &version[1..]),
+        format!("{}g", &version[..63]),
+        format!("0x{}", &version[2..]),
+        format!("{}é", &version[..62]),
+        version[..63].to_string(),
+        format!("{version}0"),
+        String::new(),
+    ];
+    for _ in 0..64 {
+        let mut bytes = version.clone().into_bytes();
+        let at = rng().random_range(0..bytes.len());
+        bytes[at] = rng().random_range(0x20..0x7f);
+        cases.push(String::from_utf8(bytes).unwrap());
+    }
+    for case in cases {
+        let ours = ProfileKeyVersion::from_hex(&case).ok().map(|v| v.bytes);
+        let theirs = ::zkgroup::profiles::ProfileKeyVersion::from_hex_bytes(case.as_bytes())
+            .ok()
+            .map(|v| v.bytes);
+        assert_eq!(ours, theirs, "{case:?}");
+    }
 }

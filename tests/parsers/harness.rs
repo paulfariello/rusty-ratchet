@@ -1525,6 +1525,12 @@ mod zk {
                     "zk_profile_key_version_hex",
                     profile_key.version(ACI).hex().into_bytes(),
                 ),
+                (
+                    "zk_profile_key_version_hex",
+                    profile_key.version(ACI).hex().to_uppercase().into_bytes(),
+                ),
+                // `u8::from_str_radix` takes a sign: a parser built on it accepts this.
+                ("zk_profile_key_version_hex", "+f".repeat(32).into_bytes()),
                 ("zk_auth_credential_response", auth_response.serialize()),
                 ("zk_auth_credential", auth.serialize()),
                 (
@@ -1636,16 +1642,17 @@ mod zk {
         let _ = zk().group.decrypt_blob_with_padding(data);
     }
 
-    /// `from_hex` is lenient (`u8::from_str_radix` takes a leading `+`), so only the round trip
-    /// from the value is checked, not that the input was its canonical hex.
+    /// Hex digits of either case parse, as in libsignal; nothing else does, so the input is
+    /// the value's hex up to case.
     pub fn zk_profile_key_version_hex(data: &[u8]) {
         let Ok(text) = std::str::from_utf8(data) else {
             return;
         };
         if let Ok(version) = ProfileKeyVersion::from_hex(text) {
             assert_eq!(
-                ProfileKeyVersion::from_hex(&version.hex()).ok(),
-                Some(version)
+                version.hex(),
+                text.to_ascii_lowercase(),
+                "non-canonical hex"
             );
         }
     }
