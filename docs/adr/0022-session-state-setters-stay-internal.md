@@ -38,6 +38,14 @@ was just consumed, and once the record is saved the same message decrypts again.
   break, only later. A deprecated `promote_old_session` would have to keep a behaviour for bad
   indexes in the meantime, and both panicking and ignoring them are what this change removes.
 
+## Message backup archives (same review)
+
+- `seal` keeps taking the IV and documents that it must be fresh and random per archive, rather
+  than drawing it from an RNG parameter: tests and fixtures need reproducible archives, and a new
+  function plus a deprecation is not worth it for a requirement one sentence states.
+- Dropping a `Decryptor` before the end of the stream gets a warning in its documentation, not a
+  log line: drops after an error or a deliberate abort are normal and would log spuriously.
+
 ## Consequences
 
 - A caller that called a `SessionState` setter no longer compiles; one that ignored the result of
