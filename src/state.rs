@@ -17,7 +17,7 @@ use super::ratchet::{ChainKey, MessageKeys, RootKey};
 pub(super) const MAX_FORWARD_JUMPS: u32 = 25_000;
 pub(super) const MAX_MESSAGE_KEYS: usize = 2000;
 const MAX_RECEIVER_CHAINS: usize = 5;
-const ARCHIVED_STATES_MAX_LENGTH: usize = 40;
+const ARCHIVED_STATES_MAX_LENGTH: usize = 3;
 
 fn array<const N: usize>(bytes: &[u8], what: &'static str) -> Result<[u8; N]> {
     bytes.try_into().map_err(|_| Error::InvalidState(what))
@@ -383,11 +383,14 @@ impl SessionRecord {
     pub fn deserialize(bytes: &[u8]) -> Result<Self> {
         let record = proto::RecordStructure::decode(bytes)
             .map_err(|_| Error::InvalidState("bad session record encoding"))?;
+        // Records from older versions keep up to 40, and every one is tried on each message.
+        let mut previous_sessions = record.previous_sessions;
+        previous_sessions.truncate(ARCHIVED_STATES_MAX_LENGTH);
         Ok(Self {
             current_session: record
                 .current_session
                 .map(|session| SessionState { session }),
-            previous_sessions: record.previous_sessions,
+            previous_sessions,
         })
     }
 
@@ -434,9 +437,8 @@ impl SessionRecord {
 
     pub fn promote_state(&mut self, state: SessionState) {
         if let Some(current) = self.current_session.take() {
-            if self.previous_sessions.len() >= ARCHIVED_STATES_MAX_LENGTH {
-                self.previous_sessions.pop();
-            }
+            self.previous_sessions
+                .truncate(ARCHIVED_STATES_MAX_LENGTH - 1);
             self.previous_sessions
                 .insert(0, current.session.encode_to_vec());
         }

@@ -899,6 +899,37 @@ fn spqr_session_record_changes_implementation<A: PqParty, B: PqParty, C: PqParty
     deliver_all(&mut migrated, &mut bob, &mut held);
 }
 
+fn archived_session_count<P: PqParty>(party: &P, remote: &Address) -> usize {
+    proto::RecordStructure::decode(party.session_record(remote).as_slice())
+        .unwrap()
+        .previous_sessions
+        .len()
+}
+
+/// Current libsignal keeps three archived sessions: after five sessions with the same peer, a
+/// late message on the oldest one no longer decrypts, one on the third newest still does.
+fn archived_sessions_are_capped_at_three<A: PqParty, B: PqParty>() {
+    let mut alice = A::generate(ALICE_ACI, 1);
+    let mut bob = B::generate(BOB_ACI, 2);
+    let late: Vec<Msg> = (0..5u8)
+        .map(|session| {
+            alice
+                .start_session(&bob.address(), &bob.bundle(None, LAST_RESORT_KYBER))
+                .expect("session from bundle");
+            assert_eq!(sent(&mut alice, &mut bob, &[session]), [session]);
+            assert_eq!(sent(&mut bob, &mut alice, &[session]), [session]);
+            let msg = alice.encrypt(&bob.address(), &[session, session]);
+            assert!(!msg.prekey);
+            msg
+        })
+        .collect();
+    assert_eq!(archived_session_count(&bob, &alice.address()), 3);
+
+    assert!(bob.decrypt(&alice.address(), &late[0]).is_err());
+    assert_eq!(bob.decrypt(&alice.address(), &late[1]).unwrap(), [1, 1]);
+    assert_eq!(archived_session_count(&bob, &alice.address()), 3);
+}
+
 /// Current libsignal requires SPQR on every session, and so do we: a peer that
 /// cannot speak it can neither open a session nor accept one.
 fn a_peer_without_spqr_is_refused<P: PqParty>() {
@@ -988,6 +1019,7 @@ pq_combos!(pq_randomized_conversation);
 pq_combos!(pq_replay_and_tamper_are_rejected);
 pq_combos!(forged_kyber_signature_is_rejected);
 pq_combos!(spqr_epochs_advance_through_loss_and_reordering);
+pq_combos!(archived_sessions_are_capped_at_three);
 
 mod keys {
     use super::*;

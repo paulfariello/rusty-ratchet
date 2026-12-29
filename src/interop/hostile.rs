@@ -213,6 +213,45 @@ fn late_message_reaches_an_archived_session_past_an_undecodable_one() {
     );
 }
 
+/// Archived sessions beyond the cap, as older records may hold, are dropped on load: a forged
+/// message is tried against the current session and three archived ones only.
+#[test]
+fn forged_message_tries_at_most_three_archived_sessions_of_an_oversized_record() {
+    let (mut alice, bob, _, _) = alice_with_archived_session();
+    let key = key_of(&bob.address());
+    let mut record = proto::RecordStructure::decode(alice.store.sessions[&key].as_slice()).unwrap();
+    let archived = record.previous_sessions[0].clone();
+    record.previous_sessions = vec![archived; 40];
+    alice.store.sessions.insert(key, record.encode_to_vec());
+
+    let attack = forged(foreign_public_key(), MAX_FORWARD_JUMPS);
+    work::take();
+    assert_rejected_untouched(&mut alice, &bob.address(), &attack);
+
+    let (_, message_keys) = work::take();
+    assert_eq!(message_keys, 4, "current session plus three archived ones");
+}
+
+#[test]
+fn oversized_record_keeps_its_three_newest_archived_sessions() {
+    let (alice, bob, _, _) = alice_with_archived_session();
+    let key = key_of(&bob.address());
+    let mut record = proto::RecordStructure::decode(alice.store.sessions[&key].as_slice()).unwrap();
+    let archived = record.previous_sessions[0].clone();
+    record.previous_sessions = (0..40u8)
+        .map(|i| {
+            let mut session = proto::SessionStructure::decode(archived.as_slice()).unwrap();
+            session.previous_counter = i.into();
+            session.encode_to_vec()
+        })
+        .collect();
+
+    let loaded = native::SessionRecord::deserialize(&record.encode_to_vec()).unwrap();
+    let kept = proto::RecordStructure::decode(loaded.serialize().as_slice()).unwrap();
+    assert_eq!(kept.previous_sessions.len(), 3);
+    assert!(kept.previous_sessions == record.previous_sessions[..3]);
+}
+
 #[test]
 fn prekey_message_replaces_an_undecodable_session() {
     let (mut alice, mut bob) = connected::<Native, Native>();

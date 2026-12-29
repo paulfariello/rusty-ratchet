@@ -56,8 +56,9 @@ Interop with libsignal and with OMEMO 0.3 peers requires:
   DH(EKa,OPKb)`, `HKDF-SHA256(salt=none, info="WhisperText")` -> root key,
   chain key. Initiator then performs a first sending ratchet step against the
   responder's signed prekey.
-- Limits: 2000 skipped message keys per chain, 5 receiver chains, 40 archived
-  sessions, 25000 maximum forward jump.
+- Limits: 2000 skipped message keys per chain, 5 receiver chains, 3 archived
+  sessions (libsignal v0.20 kept 40, current libsignal keeps 3), 25000 maximum
+  forward jump.
 - Persisted records are libsignal v0.20 protobufs from `storage.proto`:
   `RecordStructure` (sessions), `PreKeyRecordStructure`,
   `SignedPreKeyRecordStructure`, `IdentityKeyPairStructure`; identity keys are
@@ -188,9 +189,11 @@ tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src
   derived, and only the 2000 that are kept get derived; libsignal derives and
   stores every skipped key first. Stored order (newest first) and eviction
   (oldest dropped) are unchanged. Like libsignal, every archived session (up
-  to 40) is still tried for each message, so a forged message can cost up to
-  41 x 25000 HMACs and two X25519 agreements per session: skipping archived
-  sessions on large jumps would reject valid late messages.
+  to 3, as in current libsignal) is still tried for each message, so a forged
+  message can cost up to 4 x 25000 HMACs and two X25519 agreements per session.
+- A record holding more than 3 archived sessions (written by libsignal v0.20
+  or an earlier version of this crate) keeps its 3 newest ones when it is
+  loaded; current libsignal keeps them all until it next archives a session.
 - For a PreKeyMessage, the identity saved is the remote identity of the
   session that decrypted it (the one the MAC covers), and only once it
   decrypted; libsignal saves the identity field of the message before
