@@ -23,7 +23,8 @@ PQXDH) cannot share a dependency graph with the v0.109.3 oracle of ADR 0003 (bot
 - PQXDH follows the Signal specification and libsignal: `0xFF * 32 || DH1..DH4 || KEM secret`,
   HKDF-SHA256 with info `WhisperText_X25519_SHA-256_CRYSTALS-KYBER-1024`, root then chain key
   (libsignal expands 32 more bytes for SPQR; HKDF output is a prefix stream, so ours match). The
-  responder refuses non-canonical or mixed-order base keys first, like libsignal.
+  responder refuses non-canonical or mixed-order base keys, like libsignal (and, since ADR 0018,
+  for v3 messages too).
 - Kyber pre key records are stored as libsignal stores them (a `SignedPreKeyRecordStructure` with
   type-prefixed KEM keys) and signed by the identity key over the type-prefixed public key.
 - Interop is proven against the ADR 0003 oracle (v0.109.3, feature `mlkem1024` enabled for the

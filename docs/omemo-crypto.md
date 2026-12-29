@@ -198,6 +198,11 @@ tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src
   session that decrypted it (the one the MAC covers), and only once it
   decrypted; libsignal saves the identity field of the message before
   decrypting. For a new session both are the same key.
+- The base key of every PreKeyMessage, v3 included, must be canonical (reduced
+  and in the prime order subgroup), checked before the duplicate check;
+  libsignal checks it only for PQXDH messages. Without it a v3 PreKeyMessage
+  replayed with its base key plus a torsion point derives the same keys,
+  passes the MAC and starts a duplicate session (ADR 0018).
 - An undecodable session record is replaced by a session from an incoming
   PreKeyMessage or a new bundle instead of failing them forever, and
   undecodable archived sessions are skipped; both are logged at warn.
