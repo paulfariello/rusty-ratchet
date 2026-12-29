@@ -162,9 +162,9 @@ tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src
   2000 retained ones (counted by a test-only work counter, not timing); a
   PreKeyMessage with a bad MAC leaves no identity, session or pre key trace;
   replay against an archived session; the chain steps a forged message costs
-  archived sessions; undecodable current and archived
-  session records; untrusted identity in a PreKeyMessage, a bundle and on
-  encrypt.
+  on archived sessions, and how many of them an oversized record keeps;
+  undecodable current and archived session records; untrusted identity in
+  a PreKeyMessage, a bundle and on encrypt.
 - Session, prekey, signed prekey and identity records written by libsignal
   v0.20 re-serialize byte for byte, and a frozen libsignal session decrypts.
 - XEdDSA signatures verify in both directions over 50 random keys and
@@ -184,8 +184,11 @@ tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src
   registration id of 0, as libsignal does when given 0, and
   `interop/wire.rs` pins that.
 - DH outputs that are all zero are rejected (libsignal accepts them).
-- A pre key id of 0 cannot be told apart from "no pre key" in a persisted
-  pending session (same as libsignal).
+- Public keys of small order, off the curve (on the twist) or not canonically
+  encoded (bit 255 set, or u >= 2^255 - 19) are rejected at parse time, and
+  signatures require a canonical `s`; libsignal does none of this (ADR 0018).
+- A one time pre key id of 0 round-trips in a persisted pending session, as
+  in current libsignal (ADR 0019).
 - A forward jump is authenticated before its skipped message keys are
   derived, and only the 2000 that are kept get derived; libsignal derives and
   stores every skipped key first. Stored order (newest first) and eviction
@@ -220,9 +223,6 @@ tests). `libsignal-protocol` is a dev-dependency only: it is the oracle for `src
   Variable-time Edwards verification is on public data only.
 - `previous_counter` is written but not used to pre-skip keys; late messages
   from an old chain rely on the five retained receiver chains, like libsignal.
-- Public keys of small order, off the curve (on the twist) or not canonically
-  encoded (bit 255 set, or u >= 2^255 - 19) are rejected at parse time, and
-  signatures require a canonical `s`; libsignal does none of this (ADR 0018).
 - Interop was tested against libsignal only, not against OMEMO 0.3 clients on a
   live server. libsignal is wire compatible with them, so this is expected to
   hold, but a manual check against at least one of them is still advisable.
