@@ -127,7 +127,7 @@ pub fn sealed_sender_encrypt_with_policy<S: CryptoStore, R: CryptoRng + Rng>(
 #[derive(Clone, Debug)]
 pub struct LocalAddress {
     #[deprecated(
-        since = "0.1.1",
+        since = "0.2.0",
         note = "build the address with `LocalAddress::new` from an `Aci`, read it with `aci`"
     )]
     pub uuid: String,

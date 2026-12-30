@@ -201,7 +201,7 @@ impl SenderCertificate {
     /// [`Self::issue`] for a sender given as text: a hyphenated uuid, in either case, which is
     /// written in lowercase. Anything else is `InvalidArgument`.
     #[deprecated(
-        since = "0.1.1",
+        since = "0.2.0",
         note = "use `issue`, which takes the sender as an `Aci`"
     )]
     #[allow(clippy::too_many_arguments)]
@@ -358,7 +358,7 @@ impl SenderCertificate {
 
     /// A certificate is still valid during the millisecond it expires, as with [`Self::validated`].
     #[deprecated(
-        since = "0.1.1",
+        since = "0.2.0",
         note = "use `validated`, which returns the sender fields once they are vouched for"
     )]
     pub fn validate(&self, trust_roots: &TrustRoots, now_millis: u64) -> Result<()> {
@@ -399,7 +399,7 @@ impl SenderCertificate {
     }
 
     #[deprecated(
-        since = "0.1.1",
+        since = "0.2.0",
         note = "unvalidated: read it from the `ValidatedSenderCertificate` that `validated` returns"
     )]
     pub fn key(&self) -> &PublicKey {
@@ -407,7 +407,7 @@ impl SenderCertificate {
     }
 
     #[deprecated(
-        since = "0.1.1",
+        since = "0.2.0",
         note = "unvalidated: read it from the `ValidatedSenderCertificate` that `validated` returns"
     )]
     pub fn sender_uuid(&self) -> &str {
@@ -415,7 +415,7 @@ impl SenderCertificate {
     }
 
     #[deprecated(
-        since = "0.1.1",
+        since = "0.2.0",
         note = "unvalidated: read it from the `ValidatedSenderCertificate` that `validated` returns"
     )]
     pub fn sender_e164(&self) -> Option<&str> {
@@ -423,7 +423,7 @@ impl SenderCertificate {
     }
 
     #[deprecated(
-        since = "0.1.1",
+        since = "0.2.0",
         note = "unvalidated: read it from the `ValidatedSenderCertificate` that `validated` returns"
     )]
     pub fn sender_device_id(&self) -> DeviceId {
