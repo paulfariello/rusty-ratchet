@@ -74,7 +74,7 @@ Stricter than libsignal:
   skipped keys in a candidate state before it, stored only once the MAC verified (ADR 0011).
 - Sealed sender: the `*_with_policy` calls follow a `ProtocolPolicy` and bind v4 addresses.
   Validation returns a `ValidatedSenderCertificate` that exposes the sender; reading the sender of
-  an unvalidated certificate, and `validate`, are deprecated (0.1.1, to be removed in 0.2.0).
+  an unvalidated certificate, and `validate`, are deprecated (0.2.0, to be removed later).
   `sealed_sender_decrypt` and `sealed_sender_decrypt_with_policy` refuse the device's own
   envelopes with `SealedSenderSelfSend`; on the usmc path the caller checks
   `LocalAddress::is_sender` (ADR 0021). A certificate's sender must be an ACI and is read in
